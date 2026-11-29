@@ -1,0 +1,21 @@
+name = "komara-social-edge"
+main = "src/entry.py"
+compatibility_date = "2026-09-01"
+compatibility_flags = ["python_workers"]
+
+[vars]
+DAILY_WRITE_QUOTA = "100000"
+SOFT_WRITE_THRESHOLD_PCT = "85"
+DEFAULT_CACHE_TTL = "60"
+DEGRADED_CACHE_TTL = "300"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "komara_social_primary"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# Optional sharded comment databases for >500 MB growth (db_comments_0..8)
+# [[d1_databases]]
+# binding = "DB_COMMENTS_0"
+# database_name = "komara_comments_0"
+# database_id = "REPLACE_WITH_SHARD_0_ID"

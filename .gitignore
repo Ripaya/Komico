@@ -1,43 +1,30 @@
-# Built application files
-*.apk
-*.aab
-*.ap_
-*.dex
-
-# Files for the ART/Dalvik VM
-*.class
-
-# Java / Kotlin / Gradle
-*.jar
-!gradle/wrapper/gradle-wrapper.jar
-.gradle/
+# Flutter / Dart
+.dart_tool/
+.packages
 build/
-**/build/
-captures/
-.externalNativeBuild/
-.cxx/
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/pubspec.lock
+*.iml
 
-# Local configuration & secrets
-local.properties
+# Android / Gradle
+app/android/.gradle/
+app/android/local.properties
+app/android/app/debug/
+app/android/app/profile/
+app/android/app/release/
 *.jks
 *.keystore
-signing.properties
-
-# IntelliJ / Android Studio
-*.iml
-.idea/
-.navigation/
-.kotlin/
-
-# OS / Misc
-.DS_Store
-Thumbs.db
-*.swp
-*.log
-
-# Temporary workspace assets
-public/assets/aistudio/
+!debug.keystore.base64
 
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
+.venv/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.log

@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Komara geometric "K" formed from three interlocking comic panel frames with diagonal page-turn cut -->
+    <!-- Vertical spine panel -->
+    <path
+        android:fillColor="#ECEAF0"
+        android:pathData="M31,26 L44,26 L44,82 L31,82 Z" />
+    <!-- Upper-right angled panel frame (Vermilion editorial stamp) -->
+    <path
+        android:fillColor="#D9483B"
+        android:pathData="M48,50 L74,26 L80,32 L57,53 Z" />
+    <!-- Lower-right diagonal page-turn panel -->
+    <path
+        android:fillColor="#ECEAF0"
+        android:pathData="M48,55 L57,55 L79,82 L64,82 Z" />
+    <!-- Constellation node dots -->
+    <path
+        android:fillColor="#E09F3E"
+        android:pathData="M75,23 a3,3 0 1,0 0,6 a3,3 0 1,0 0,-6" />
+</vector>
