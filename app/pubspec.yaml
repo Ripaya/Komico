@@ -23,7 +23,7 @@ dependencies:
 
   # Storage, Local Vault & Backup
   drift: ^2.24.0
-  sqlite3_flutter_libs: ^0.5.29
+  sqlite3_flutter_libs: ^0.6.0+eol
   sqlite3: ^2.7.5
   path_provider: ^2.1.5
   path: ^1.9.1
