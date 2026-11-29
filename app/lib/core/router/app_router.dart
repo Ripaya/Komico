@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -18,6 +19,7 @@ import '../../features/social/clubs_screen.dart';
 import '../../features/social/profile_sheet.dart';
 import '../../features/social/stacks_screen.dart';
 import '../state/komara_providers.dart';
+import '../theme/komara_motion.dart';
 
 /// Universal `komara://` Deep-Link Bus translator (Section 10 & Phase 5.1).
 /// Translates `komara://work/<work_key>`, `komara://stack/<stack_id>`,
@@ -39,7 +41,8 @@ abstract final class KomaraDeepLinkBus {
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   final settings = ref.read(settingsProvider);
-  final initialLocation = settings.onboardingCompleted ? settings.startTab : '/home';
+  final initialLocation =
+      settings.onboardingCompleted ? settings.startTab : '/onboarding';
 
   return GoRouter(
     initialLocation: initialLocation,
@@ -53,7 +56,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(
         path: '/onboarding',
-        builder: (_, __) => const OnboardingScreen(),
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          fadeOnly: true,
+          child: const OnboardingScreen(),
+        ),
       ),
 
       // STRICT 4-TAB TOP-LEVEL NAVIGATION (Constraint #5: Home, Shelf, Browse, Settings)
@@ -99,68 +106,106 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       GoRoute(
         path: '/history',
-        builder: (_, __) => const HistoryScreen(),
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          child: const HistoryScreen(),
+        ),
       ),
       GoRoute(
         path: '/settings/:section',
-        builder: (_, state) => SettingsSectionScreen(
-          section: state.pathParameters['section'] ?? 'general',
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          child: SettingsSectionScreen(
+            section: state.pathParameters['section'] ?? 'general',
+          ),
         ),
       ),
       GoRoute(
         path: '/work/:workKey',
-        builder: (_, state) => WorkDetailScreen(
-          workKey: Uri.decodeComponent(state.pathParameters['workKey'] ?? ''),
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          fadeOnly: true, // Lets Hero cover zoom shine without horizontal clash
+          child: WorkDetailScreen(
+            workKey: Uri.decodeComponent(state.pathParameters['workKey'] ?? ''),
+          ),
         ),
       ),
       GoRoute(
         path: '/reader/:workKey/:unitId',
-        builder: (_, state) => ReaderScreen(
-          workKey: Uri.decodeComponent(state.pathParameters['workKey'] ?? ''),
-          unitId: Uri.decodeComponent(state.pathParameters['unitId'] ?? ''),
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          fadeOnly: true,
+          child: ReaderScreen(
+            workKey: Uri.decodeComponent(state.pathParameters['workKey'] ?? ''),
+            unitId: Uri.decodeComponent(state.pathParameters['unitId'] ?? ''),
+          ),
         ),
       ),
       GoRoute(
         path: '/downloads',
-        builder: (_, __) => const DownloadQueueScreen(),
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          child: const DownloadQueueScreen(),
+        ),
       ),
       GoRoute(
         path: '/update-errors',
-        builder: (_, __) => const UpdateErrorsScreen(),
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          child: const UpdateErrorsScreen(),
+        ),
       ),
       GoRoute(
         path: '/migrate/:workKey',
-        builder: (_, state) => MigrationWizardScreen(
-          workKey: Uri.decodeComponent(state.pathParameters['workKey'] ?? ''),
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          child: MigrationWizardScreen(
+            workKey: Uri.decodeComponent(state.pathParameters['workKey'] ?? ''),
+          ),
         ),
       ),
       GoRoute(
         path: '/webview',
-        builder: (_, state) => KomaraWebViewScreen(
-          initialUrl: state.uri.queryParameters['url'] ?? 'https://www.webtoons.com',
-          sourceId: state.uri.queryParameters['sourceId'],
-          title: state.uri.queryParameters['title'] ?? 'In-App WebView',
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          child: KomaraWebViewScreen(
+            initialUrl: state.uri.queryParameters['url'] ?? 'https://www.webtoons.com',
+            sourceId: state.uri.queryParameters['sourceId'],
+            title: state.uri.queryParameters['title'] ?? 'In-App WebView',
+          ),
         ),
       ),
       GoRoute(
         path: '/profile/:handle',
-        builder: (_, state) => ProfileScreen(
-          handle: Uri.decodeComponent(state.pathParameters['handle'] ?? 'reader'),
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          child: ProfileScreen(
+            handle: Uri.decodeComponent(state.pathParameters['handle'] ?? 'reader'),
+          ),
         ),
       ),
       GoRoute(
         path: '/stacks',
-        builder: (_, __) => const StacksScreen(),
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          child: const StacksScreen(),
+        ),
       ),
       GoRoute(
         path: '/stack/:stackId',
-        builder: (_, state) => StacksScreen(
-          stackId: Uri.decodeComponent(state.pathParameters['stackId'] ?? ''),
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          child: StacksScreen(
+            stackId: Uri.decodeComponent(state.pathParameters['stackId'] ?? ''),
+          ),
         ),
       ),
       GoRoute(
         path: '/clubs',
-        builder: (_, __) => const ClubsScreen(),
+        pageBuilder: (_, state) => buildKomaraPage(
+          state: state,
+          child: const ClubsScreen(),
+        ),
       ),
     ],
   );
@@ -173,38 +218,50 @@ class _KomaraShellScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       body: navigationShell,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: navigationShell.currentIndex,
-        onDestinationSelected: (idx) {
-          navigationShell.goBranch(
-            idx,
-            initialLocation: idx == navigationShell.currentIndex,
-          );
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home_rounded),
-            label: 'Home',
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.65)),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.collections_bookmark_outlined),
-            selectedIcon: Icon(Icons.collections_bookmark_rounded),
-            label: 'Shelf',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.explore_outlined),
-            selectedIcon: Icon(Icons.explore_rounded),
-            label: 'Browse',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings_rounded),
-            label: 'Settings',
-          ),
-        ],
+        ),
+        child: NavigationBar(
+          animationDuration: const Duration(milliseconds: 280),
+          selectedIndex: navigationShell.currentIndex,
+          onDestinationSelected: (idx) {
+            if (idx != navigationShell.currentIndex) {
+              HapticFeedback.selectionClick();
+            }
+            navigationShell.goBranch(
+              idx,
+              initialLocation: idx == navigationShell.currentIndex,
+            );
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.home_outlined),
+              selectedIcon: Icon(Icons.home_rounded),
+              label: 'Home',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.collections_bookmark_outlined),
+              selectedIcon: Icon(Icons.collections_bookmark_rounded),
+              label: 'Shelf',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.explore_outlined),
+              selectedIcon: Icon(Icons.explore_rounded),
+              label: 'Browse',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings_rounded),
+              label: 'Settings',
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -8,15 +8,16 @@ app/.flutter-plugins-dependencies
 app/pubspec.lock
 *.iml
 
-# Android / Gradle
+# Android / Gradle (Flutter Android embedder only)
+.gradle/
 app/android/.gradle/
 app/android/local.properties
 app/android/app/debug/
 app/android/app/profile/
 app/android/app/release/
+app/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
 *.jks
 *.keystore
-!debug.keystore.base64
 
 # Python
 __pycache__/

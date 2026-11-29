@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -7,11 +8,12 @@ import '../../core/database/models.dart';
 import '../../core/state/komara_providers.dart';
 import '../../core/theme/color_tokens.dart';
 import '../../core/theme/typography.dart';
+import '../shared/komara_components.dart';
 import '../shared/komara_cover.dart';
 
 /// Dedicated Chronological History Screen (`/history` — Section 4.2 B).
-/// Sticky sections (`Today`, `Yesterday`, `This Week`, `Older`), search bar,
-/// right-edge 1-tap Resume button, swipe-to-delete with Undo snackbar, and Clear All confirmation.
+/// Grouped chronological buckets (`Today`, `Yesterday`, `This Week`, `Older`),
+/// unified search field, 1-tap Resume button, swipe-to-delete with Undo, and Clear All confirmation.
 class HistoryScreen extends ConsumerStatefulWidget {
   const HistoryScreen({super.key});
 
@@ -20,7 +22,14 @@ class HistoryScreen extends ConsumerStatefulWidget {
 }
 
 class _HistoryScreenState extends ConsumerState<HistoryScreen> {
+  final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   String _bucketLabel(int epochMs) {
     final now = DateTime.now();
@@ -74,30 +83,38 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: SearchBar(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: KomaraSearchField(
+              controller: _searchCtrl,
               hintText: 'Filter history by series or chapter...',
-              leading: const Icon(Icons.search_rounded),
               onChanged: (val) => setState(() => _query = val),
+              trailing: _query.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() => _query = '');
+                      },
+                    )
+                  : null,
             ),
           ),
           Expanded(
             child: historyAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, _) => Center(child: Text('Error loading history: $e')),
+              loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2.2)),
+              error: (e, _) => KomaraEmptyState(
+                icon: Icons.error_outline_rounded,
+                title: 'Unable to load history',
+                message: '$e',
+              ),
               data: (entries) {
                 if (entries.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        incognito
-                            ? 'Incognito Mode is active — reading activity is not recorded.'
-                            : 'No reading history yet.',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                    ),
+                  return KomaraEmptyState(
+                    icon: incognito ? Icons.visibility_off_outlined : Icons.history_rounded,
+                    title: incognito ? 'Incognito is active' : 'No reading history yet',
+                    message: incognito
+                        ? 'Your reading activity is paused and never recorded while Incognito is on.'
+                        : 'Chapters you read will appear here organized chronologically.',
                   );
                 }
 
@@ -111,80 +128,88 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                     .toList();
 
                 return ListView(
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.only(bottom: 28),
                   children: [
                     for (final key in orderedKeys) ...[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-                        child: Text(
-                          key,
-                          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                color: KomaraColors.primaryVermilion,
+                      KomaraGroupLabel(key),
+                      KomaraGroupedSection(
+                        dividerIndent: 74,
+                        children: grouped[key]!.map((entry) {
+                          final ch = entry.unitNum == entry.unitNum.truncateToDouble()
+                              ? entry.unitNum.toInt()
+                              : entry.unitNum;
+                          return Dismissible(
+                            key: ValueKey('hist_${entry.historyId}'),
+                            direction: DismissDirection.endToStart,
+                            background: Container(
+                              color: KomaraColors.errorCrimson,
+                              alignment: Alignment.centerRight,
+                              padding: const EdgeInsets.only(right: 20),
+                              child: const Icon(Icons.delete_outline_rounded, color: Colors.white),
+                            ),
+                            onDismissed: (_) async {
+                              HapticFeedback.lightImpact();
+                              await ref.read(databaseProvider).deleteHistoryEntry(entry.historyId);
+                              ref.read(libraryRefreshTickProvider.notifier).state++;
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Removed ${entry.workTitle}'),
+                                  action: SnackBarAction(
+                                    label: 'Undo',
+                                    onPressed: () async {
+                                      await ref.read(databaseProvider).recordReadingProgress(
+                                            workKey: entry.workKey,
+                                            unitId: entry.unitId,
+                                            pageIndex: entry.lastPageRead,
+                                            totalPages: entry.totalPages,
+                                            markRead: false,
+                                            incognito: false,
+                                          );
+                                      ref.read(libraryRefreshTickProvider.notifier).state++;
+                                    },
+                                  ),
+                                ),
+                              );
+                            },
+                            child: ListTile(
+                              leading: ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: SizedBox(
+                                  width: 40,
+                                  height: 56,
+                                  child: KomaraCoverImage(
+                                    coverUrl: entry.coverUrl,
+                                    title: entry.workTitle,
+                                    memCacheWidth: 160,
+                                  ),
+                                ),
                               ),
-                        ),
+                              title: Text(
+                                entry.workTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(
+                                'Ch. $ch · ${timeFmt.format(DateTime.fromMillisecondsSinceEpoch(entry.readAt))}',
+                                style: KomaraTypography.numericStyle(
+                                  Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
+                              trailing: IconButton.filledTonal(
+                                tooltip: 'Resume',
+                                icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                                onPressed: () => context.push(
+                                  '/reader/${Uri.encodeComponent(entry.workKey)}/${Uri.encodeComponent(entry.unitId)}',
+                                ),
+                              ),
+                              onTap: () =>
+                                  context.push('/work/${Uri.encodeComponent(entry.workKey)}'),
+                            ),
+                          );
+                        }).toList(),
                       ),
-                      for (final entry in grouped[key]!)
-                        Dismissible(
-                          key: ValueKey('hist_${entry.historyId}'),
-                          direction: DismissDirection.endToStart,
-                          background: Container(
-                            color: KomaraColors.errorCrimson,
-                            alignment: Alignment.centerRight,
-                            padding: const EdgeInsets.only(right: 20),
-                            child: const Icon(Icons.delete_outline_rounded, color: Colors.white),
-                          ),
-                          onDismissed: (_) async {
-                            await ref.read(databaseProvider).deleteHistoryEntry(entry.historyId);
-                            ref.read(libraryRefreshTickProvider.notifier).state++;
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Removed ${entry.workTitle} from history'),
-                                action: SnackBarAction(
-                                  label: 'Undo',
-                                  onPressed: () async {
-                                    await ref.read(databaseProvider).recordReadingProgress(
-                                          workKey: entry.workKey,
-                                          unitId: entry.unitId,
-                                          pageIndex: entry.lastPageRead,
-                                          totalPages: entry.totalPages,
-                                          markRead: false,
-                                          incognito: false,
-                                        );
-                                    ref.read(libraryRefreshTickProvider.notifier).state++;
-                                  },
-                                ),
-                              ),
-                            );
-                          },
-                          child: ListTile(
-                            leading: ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: SizedBox(
-                                width: 42,
-                                height: 60,
-                                child: KomaraCoverImage(
-                                  coverUrl: entry.coverUrl,
-                                  title: entry.workTitle,
-                                ),
-                              ),
-                            ),
-                            title: Text(entry.workTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            subtitle: Text(
-                              'Ch. ${entry.unitNum == entry.unitNum.truncateToDouble() ? entry.unitNum.toInt() : entry.unitNum} · ${timeFmt.format(DateTime.fromMillisecondsSinceEpoch(entry.readAt))} · ${entry.sourceId}',
-                              style: KomaraTypography.numericStyle(
-                                Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ),
-                            trailing: IconButton.filledTonal(
-                              tooltip: 'Resume',
-                              icon: const Icon(Icons.play_arrow_rounded),
-                              onPressed: () => context.push(
-                                '/reader/${Uri.encodeComponent(entry.workKey)}/${Uri.encodeComponent(entry.unitId)}',
-                              ),
-                            ),
-                            onTap: () => context.push('/work/${Uri.encodeComponent(entry.workKey)}'),
-                          ),
-                        ),
                     ],
                   ],
                 );

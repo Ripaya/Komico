@@ -12,7 +12,7 @@ const bool kAllowExtensionRuntime = bool.fromEnvironment(
 /// Strictly opt-in adapter wrapping RyanYuuki/AnymeXExtensionRuntimeBridge behind [ContentSource].
 ///
 /// INVARIANTS (Sections 1 & 5.2):
-/// - Zero hand-written Kotlin tachiyomix stubs.
+/// - Pure Dart wrapper around AnymeXExtensionRuntimeBridge.
 /// - Zero pre-installed extension repositories.
 /// - `AnymeXExtensionBridge.init` and `AnymeXRuntimeBridge.setupRuntime()` are NEVER
 ///   called until the user explicitly opts in via Browse -> Repos.

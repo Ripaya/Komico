@@ -8,9 +8,8 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Komara MainActivity — FlutterFragmentActivity for local_auth biometrics,
- * FLAG_SECURE screenshot blocking, and hardware volume-key reader page turns.
- * Zero hand-written tachiyomix stubs or PathClassLoader hacks.
+ * Komara Flutter Android host activity (FlutterFragmentActivity for local_auth biometrics,
+ * FLAG_SECURE screenshot protection, keep-screen-on, and hardware volume-key reader turns).
  */
 class MainActivity : FlutterFragmentActivity() {
     private val securityChannel = "ripe.komara/platform"

@@ -4,7 +4,7 @@ import 'color_tokens.dart';
 import 'typography.dart';
 
 /// Builds Material 3 Expressive themes for Komara with Dynamic Color support,
-/// Obsidian/AMOLED/Paper fallback palettes, and WCAG AA contrast clamping.
+/// Obsidian/AMOLED/Paper fallback palettes, optical geometry, and WCAG AA contrast clamping.
 abstract final class KomaraTheme {
   /// Computes WCAG 2.1 contrast ratio between two colors (must be >= 4.5 for AA).
   static double contrastRatio(Color a, Color b) {
@@ -63,7 +63,7 @@ abstract final class KomaraTheme {
               onPrimaryContainer: isDark ? KomaraColors.onSurfaceSoft : KomaraColors.onPaperInk,
               secondary: KomaraColors.secondarySlate,
               onSecondary: Colors.white,
-              secondaryContainer: KomaraColors.secondarySlate.withValues(alpha: isDark ? 0.28 : 0.16),
+              secondaryContainer: KomaraColors.secondarySlate.withValues(alpha: isDark ? 0.26 : 0.14),
               onSecondaryContainer: onSurface,
               tertiary: KomaraColors.tertiaryAmber,
               onTertiary: const Color(0xFF1D1405),
@@ -76,11 +76,11 @@ abstract final class KomaraTheme {
               surfaceContainerLowest: canvas,
               surfaceContainerLow: elevated,
               surfaceContainer: isDark ? KomaraColors.surfaceObsidianContainer : const Color(0xFFECE6DC),
-              surfaceContainerHigh: isDark ? const Color(0xFF282C38) : const Color(0xFFE4DDD1),
-              surfaceContainerHighest: isDark ? const Color(0xFF323746) : const Color(0xFFDDD5C7),
+              surfaceContainerHigh: isDark ? const Color(0xFF252936) : const Color(0xFFE6DFD3),
+              surfaceContainerHighest: isDark ? const Color(0xFF2F3444) : const Color(0xFFDFD7C9),
               onSurfaceVariant: onSurfaceMuted,
-              outline: KomaraColors.secondarySlate.withValues(alpha: 0.38),
-              outlineVariant: KomaraColors.secondarySlate.withValues(alpha: 0.18),
+              outline: KomaraColors.secondarySlate.withValues(alpha: 0.36),
+              outlineVariant: KomaraColors.secondarySlate.withValues(alpha: isDark ? 0.20 : 0.16),
             ))
         .copyWith(
       primary: primary,
@@ -100,60 +100,104 @@ abstract final class KomaraTheme {
       colorScheme: scheme,
       scaffoldBackgroundColor: canvas,
       textTheme: textTheme,
+      splashFactory: InkSparkle.splashFactory,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+          TargetPlatform.iOS: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
+        },
+      ),
       appBarTheme: AppBarTheme(
         backgroundColor: canvas,
         foregroundColor: onSurface,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
+        titleSpacing: 16,
         titleTextStyle: textTheme.headlineMedium,
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: elevated,
-        indicatorColor: scheme.primary.withValues(alpha: isDark ? 0.24 : 0.16),
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: scheme.primary.withValues(alpha: isDark ? 0.20 : 0.14),
+        indicatorShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
             color: selected ? scheme.primary : onSurfaceMuted,
-            size: 24,
+            size: 23,
           );
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return textTheme.labelMedium!.copyWith(
-            color: selected ? scheme.primary : onSurfaceMuted,
+            color: selected ? scheme.onSurface : onSurfaceMuted,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           );
         }),
-        height: 70,
+        height: 68,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       ),
       cardTheme: CardThemeData(
         color: elevated,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: KomaraRadii.cardBorder,
-          side: BorderSide(color: scheme.outlineVariant),
+          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.7)),
         ),
         margin: EdgeInsets.zero,
       ),
+      listTileTheme: ListTileThemeData(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        minVerticalPadding: 10,
+        iconColor: onSurfaceMuted,
+        titleTextStyle: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+        subtitleTextStyle: textTheme.bodySmall,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: elevated,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: scheme.outlineVariant),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: scheme.outlineVariant),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: scheme.primary, width: 1.5),
+        ),
+      ),
       chipTheme: ChipThemeData(
-        shape: RoundedRectangleBorder(borderRadius: KomaraRadii.chipBorder),
-        side: BorderSide(color: scheme.outlineVariant),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.8)),
         backgroundColor: elevated,
-        selectedColor: scheme.primary.withValues(alpha: 0.22),
+        selectedColor: scheme.primary.withValues(alpha: isDark ? 0.22 : 0.14),
+        checkmarkColor: scheme.primary,
+        showCheckmark: false,
         labelStyle: textTheme.labelMedium,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: elevated,
+        surfaceTintColor: Colors.transparent,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(KomaraRadii.sheet)),
         ),
         showDragHandle: true,
+        dragHandleColor: scheme.outline,
+        dragHandleSize: const Size(36, 4),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: elevated,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(KomaraRadii.sheet)),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -161,6 +205,7 @@ abstract final class KomaraTheme {
           backgroundColor: scheme.primary,
           foregroundColor: Colors.white,
           minimumSize: const Size(KomaraSpacing.minTouchTarget, KomaraSpacing.minTouchTarget),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           shape: const StadiumBorder(),
           textStyle: textTheme.labelLarge,
         ),
@@ -168,8 +213,9 @@ abstract final class KomaraTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(KomaraSpacing.minTouchTarget, KomaraSpacing.minTouchTarget),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           shape: const StadiumBorder(),
-          side: BorderSide(color: scheme.outline),
+          side: BorderSide(color: scheme.outlineVariant),
           textStyle: textTheme.labelLarge,
         ),
       ),
@@ -177,10 +223,10 @@ abstract final class KomaraTheme {
         backgroundColor: scheme.primary,
         foregroundColor: Colors.white,
         shape: const StadiumBorder(),
-        elevation: 3,
+        elevation: 2,
       ),
       dividerTheme: DividerThemeData(
-        color: scheme.outlineVariant,
+        color: scheme.outlineVariant.withValues(alpha: 0.65),
         thickness: 1,
         space: 1,
       ),

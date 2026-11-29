@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -9,6 +10,7 @@ import '../../core/database/models.dart';
 import '../../core/legal_sources/authenticated_web_source.dart';
 import '../../core/state/komara_providers.dart';
 import '../../core/theme/color_tokens.dart';
+import '../shared/komara_components.dart';
 import '../shared/komara_cover.dart';
 import 'clips_view.dart';
 import 'extensions_view.dart';
@@ -17,7 +19,8 @@ import 'repos_view.dart';
 enum _BrowseSubTab { sources, extensions, repos, clips }
 
 /// Tab 3: Browse (`/browse` — Section 4.2 D).
-/// Clean single segmented header: Sources | Extensions | Repos | Clips (optional).
+/// Clean sliding segmented header: Sources | Extensions | Repos | Clips (optional),
+/// with smooth fade-through transitions and grouped geometric lists.
 class BrowseScreen extends ConsumerStatefulWidget {
   const BrowseScreen({super.key});
 
@@ -30,8 +33,10 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
-    final showClips = settings.showClipsTab && !settings.hideAllSocialUi;
+    final incognito = ref.watch(settingsProvider.select((s) => s.incognitoMode));
+    final hideSocial = ref.watch(settingsProvider.select((s) => s.hideAllSocialUi));
+    final showClipsPref = ref.watch(settingsProvider.select((s) => s.showClipsTab));
+    final showClips = showClipsPref && !hideSocial;
     if (!showClips && _tab == _BrowseSubTab.clips) {
       _tab = _BrowseSubTab.sources;
     }
@@ -39,16 +44,16 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
     return Scaffold(
       appBar: buildKomaraAppBar(
         context: context,
-        incognito: settings.incognitoMode,
+        incognito: incognito,
         title: const Text('Browse'),
         actions: [
-          if (!settings.hideAllSocialUi)
+          if (!hideSocial)
             IconButton(
               tooltip: 'Recommendation Stacks',
               icon: const Icon(Icons.layers_outlined),
               onPressed: () => context.push('/stacks'),
             ),
-          if (!settings.hideAllSocialUi)
+          if (!hideSocial)
             IconButton(
               tooltip: 'Buddy-Read Clubs',
               icon: const Icon(Icons.groups_outlined),
@@ -60,31 +65,36 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: SizedBox(
-              width: double.infinity,
-              child: SegmentedButton<_BrowseSubTab>(
-                showSelectedIcon: false,
-                segments: [
-                  const ButtonSegment(value: _BrowseSubTab.sources, label: Text('Sources')),
-                  const ButtonSegment(value: _BrowseSubTab.extensions, label: Text('Extensions')),
-                  const ButtonSegment(value: _BrowseSubTab.repos, label: Text('Repos')),
-                  if (showClips)
-                    const ButtonSegment(value: _BrowseSubTab.clips, label: Text('Clips')),
-                ],
-                selected: {_tab},
-                onSelectionChanged: (s) => setState(() => _tab = s.first),
-              ),
+            child: KomaraSegmentedBar<_BrowseSubTab>(
+              segments: [
+                (_BrowseSubTab.sources, 'Sources'),
+                (_BrowseSubTab.extensions, 'Extensions'),
+                (_BrowseSubTab.repos, 'Repos'),
+                if (showClips) (_BrowseSubTab.clips, 'Clips'),
+              ],
+              selected: _tab,
+              onChanged: (next) => setState(() => _tab = next),
             ),
           ),
           Expanded(
-            child: switch (_tab) {
-              _BrowseSubTab.sources => const _SourcesSubView(),
-              _BrowseSubTab.extensions => ExtensionsView(
-                  onJumpToRepos: () => setState(() => _tab = _BrowseSubTab.repos),
-                ),
-              _BrowseSubTab.repos => const ReposView(),
-              _BrowseSubTab.clips => const ClipsView(),
-            },
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              child: KeyedSubtree(
+                key: ValueKey(_tab),
+                child: switch (_tab) {
+                  _BrowseSubTab.sources => _SourcesSubView(
+                      onJumpToRepos: () => setState(() => _tab = _BrowseSubTab.repos),
+                    ),
+                  _BrowseSubTab.extensions => ExtensionsView(
+                      onJumpToRepos: () => setState(() => _tab = _BrowseSubTab.repos),
+                    ),
+                  _BrowseSubTab.repos => const ReposView(),
+                  _BrowseSubTab.clips => const ClipsView(),
+                },
+              ),
+            ),
           ),
         ],
       ),
@@ -93,7 +103,9 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
 }
 
 class _SourcesSubView extends ConsumerStatefulWidget {
-  const _SourcesSubView();
+  final VoidCallback onJumpToRepos;
+
+  const _SourcesSubView({required this.onJumpToRepos});
 
   @override
   ConsumerState<_SourcesSubView> createState() => _SourcesSubViewState();
@@ -156,6 +168,7 @@ class _SourcesSubViewState extends ConsumerState<_SourcesSubView> {
       );
     }
     ref.read(libraryRefreshTickProvider.notifier).state++;
+    HapticFeedback.lightImpact();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('Indexed ${page.items.length} local vault works (.nomedia verified).')),
@@ -196,117 +209,125 @@ class _SourcesSubViewState extends ConsumerState<_SourcesSubView> {
     final bridgedSources = bridge.getInstalledMangaSources();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 32),
       children: [
-        // Global search across catalog & enabled sources
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _searchCtrl,
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search_rounded),
-                  hintText: 'Search AniList / sources...',
-                  border: OutlineInputBorder(),
-                ),
-                onSubmitted: (_) => _searchAniListCatalog(),
-              ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: _searchingCatalog ? null : _searchAniListCatalog,
-              child: _searchingCatalog
-                  ? const SizedBox(
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: KomaraSearchField(
+            controller: _searchCtrl,
+            hintText: 'Search AniList catalog or sources...',
+            onSubmitted: (_) => _searchAniListCatalog(),
+            trailing: _searchingCatalog
+                ? const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Search'),
-            ),
-          ],
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                : IconButton(
+                    tooltip: 'Search',
+                    icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+                    onPressed: _searchAniListCatalog,
+                  ),
+          ),
         ),
+
         if (_catalogResults.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text('Catalog Matches', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          ..._catalogResults.map(
-            (w) => Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
-                title: Text(w.title),
-                subtitle: Text('${w.medium.label} · ${w.status}'),
-                trailing: FilledButton.tonal(
-                  onPressed: () async {
-                    await ref.read(databaseProvider).upsertWork(w.copyWith(inShelf: true));
-                    ref.read(libraryRefreshTickProvider.notifier).state++;
-                    if (!context.mounted) return;
-                    context.push('/work/${Uri.encodeComponent(w.workKey)}');
-                  },
-                  child: const Text('Open'),
+          const KomaraGroupLabel('Catalog Matches'),
+          KomaraGroupedSection(
+            dividerIndent: 70,
+            children: _catalogResults.map((w) {
+              return ListTile(
+                leading: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 38,
+                    height: 52,
+                    child: KomaraCoverImage(
+                      coverUrl: w.coverUrl,
+                      title: w.title,
+                      medium: w.medium,
+                      memCacheWidth: 140,
+                    ),
+                  ),
                 ),
-              ),
-            ),
+                title: Text(w.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text('${w.medium.label} · ${w.status}'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () async {
+                  await ref.read(databaseProvider).upsertWork(w.copyWith(inShelf: true));
+                  ref.read(libraryRefreshTickProvider.notifier).state++;
+                  if (!context.mounted) return;
+                  context.push('/work/${Uri.encodeComponent(w.workKey)}');
+                },
+              );
+            }).toList(),
           ),
         ],
 
-        const SizedBox(height: 20),
-        Text('Local Vault (BYOC)', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.folder_zip_rounded, color: KomaraColors.primaryVermilion),
-            title: const Text('Local CBZ / CBR / ZIP / EPUB / PDF Vault'),
-            subtitle: const Text('Parses ComicInfo.xml and auto-creates .nomedia'),
-            trailing: FilledButton.tonal(
-              onPressed: _pickLocalVaultFolder,
-              child: const Text('Pick Folder'),
+        const KomaraGroupLabel('Local Vault'),
+        KomaraGroupedSection(
+          children: [
+            ListTile(
+              leading: const KomaraIconBadge(icon: Icons.folder_zip_outlined, highlight: true),
+              title: const Text('Local CBZ / ZIP / PDF Folder'),
+              subtitle: const Text('Reads ComicInfo.xml and creates .nomedia automatically'),
+              trailing: FilledButton.tonal(
+                onPressed: _pickLocalVaultFolder,
+                child: const Text('Pick'),
+              ),
             ),
-          ),
+          ],
         ),
 
-        const SizedBox(height: 20),
-        Text('Legal Account Sources', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        ...LegalProviders.launchAdapters.map((spec) {
-          return Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              leading: const Icon(Icons.verified_user_outlined, color: KomaraColors.tertiaryAmber),
+        const KomaraGroupLabel('Legal Account Sources'),
+        KomaraGroupedSection(
+          dividerIndent: 68,
+          children: LegalProviders.launchAdapters.map((spec) {
+            return ListTile(
+              leading: const KomaraIconBadge(
+                icon: Icons.verified_user_outlined,
+                color: KomaraColors.tertiaryAmber,
+              ),
               title: Text(spec.name),
-              subtitle: Text('${spec.mediumHint} · Encrypted on-device session'),
-              trailing: OutlinedButton(
-                onPressed: () => context.push(
-                  '/webview?url=${Uri.encodeQueryComponent(spec.loginUrl)}&sourceId=${Uri.encodeQueryComponent(spec.id)}&title=${Uri.encodeQueryComponent(spec.name)}',
-                ),
-                child: const Text('Sign In'),
+              subtitle: Text('${spec.mediumHint} · Keystore session'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push(
+                '/webview?url=${Uri.encodeQueryComponent(spec.loginUrl)}&sourceId=${Uri.encodeQueryComponent(spec.id)}&title=${Uri.encodeQueryComponent(spec.name)}',
               ),
-            ),
-          );
-        }),
+            );
+          }).toList(),
+        ),
 
-        const SizedBox(height: 20),
-        Text('Installed Extension Sources', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
+        const KomaraGroupLabel('Installed Extensions'),
         if (bridgedSources.isEmpty)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                'No extension sources installed. Komara ships with zero pre-installed repositories — enable opt-in support under Browse -> Repos.',
-                style: Theme.of(context).textTheme.bodyMedium,
+          KomaraGroupedSection(
+            children: [
+              ListTile(
+                leading: const KomaraIconBadge(icon: Icons.extension_outlined),
+                title: const Text('Clean default state'),
+                subtitle: const Text('Zero pre-installed repos — opt in under Repos'),
+                trailing: TextButton(
+                  onPressed: widget.onJumpToRepos,
+                  child: const Text('Repos'),
+                ),
               ),
-            ),
+            ],
           )
         else
-          ...bridgedSources.map(
-            (src) => Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
+          KomaraGroupedSection(
+            dividerIndent: 68,
+            children: bridgedSources.map((src) {
+              return ListTile(
+                leading: const KomaraIconBadge(icon: Icons.public_rounded),
                 title: Text(src.name),
                 subtitle: Text('${src.origin.badgeLabel} · ${src.lang.toUpperCase()}'),
                 trailing: const Icon(Icons.chevron_right_rounded),
-              ),
-            ),
+              );
+            }).toList(),
           ),
       ],
     );

@@ -454,7 +454,7 @@ void main() {
     });
   });
 
-  testWidgets('App boots cleanly with strict 4-tab NavigationBar (Home, Shelf, Browse, Settings)',
+  testWidgets('First-run Onboarding launches cleanly and transitions to strict 4-tab NavigationBar',
       (tester) async {
     final db = KomaraDatabase.inMemory();
     await db.ensureInitialized();
@@ -466,6 +466,18 @@ void main() {
         child: const KomaraApp(),
       ),
     );
+    await tester.pumpAndSettle();
+
+    // First-run boots into Editorial Ink Onboarding
+    expect(find.text('Skip'), findsOneWidget);
+    expect(find.text('Continue'), findsOneWidget);
+
+    // Advance one stage to live canvas previews, then skip cleanly into Home
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose your reading canvas'), findsOneWidget);
+
+    await tester.tap(find.text('Skip'));
     await tester.pumpAndSettle();
 
     expect(find.byType(NavigationDestination), findsNWidgets(4));

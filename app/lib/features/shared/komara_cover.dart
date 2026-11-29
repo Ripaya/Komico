@@ -8,9 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/database/models.dart';
 import '../../core/state/komara_providers.dart';
 import '../../core/theme/color_tokens.dart';
+import '../../core/theme/komara_motion.dart';
 import '../../core/theme/typography.dart';
 
-/// Shared Editorial Cover artwork widget with Hero transition and crisp 16dp radius.
+/// Shared Editorial Cover artwork widget with Hero transition, crisp 16dp geometry,
+/// tactile spring press-scale, RepaintBoundary isolation, and animated selection state.
 class KomaraCoverCard extends StatelessWidget {
   final WorkRecord work;
   final double aspectRatio;
@@ -34,23 +36,26 @@ class KomaraCoverCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: KomaraRadii.cardBorder,
+    return RepaintBoundary(
+      child: KomaraPressScale(
         onTap: onTap,
         onLongPress: onLongPress,
+        haptic: true,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             AspectRatio(
               aspectRatio: aspectRatio,
-              child: Container(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
                 decoration: BoxDecoration(
                   borderRadius: KomaraRadii.cardBorder,
                   border: Border.all(
-                    color: selected ? scheme.primary : scheme.outlineVariant,
-                    width: selected ? 2.5 : 1,
+                    color: selected
+                        ? scheme.primary
+                        : scheme.outlineVariant.withValues(alpha: 0.7),
+                    width: selected ? 2.2 : 1,
                   ),
                 ),
                 clipBehavior: Clip.antiAlias,
@@ -65,6 +70,25 @@ class KomaraCoverCard extends StatelessWidget {
                         medium: work.medium,
                       ),
                     ),
+                    // Subtle bottom scrim for visual grounding without clutter
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 36,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              Colors.black.withValues(alpha: 0.34),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                     if (unreadCount != null && unreadCount! > 0)
                       Positioned(
                         top: 8,
@@ -73,7 +97,7 @@ class KomaraCoverCard extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                           decoration: BoxDecoration(
                             color: scheme.primary,
-                            borderRadius: KomaraRadii.chipBorder,
+                            borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
                             '$unreadCount',
@@ -94,36 +118,40 @@ class KomaraCoverCard extends StatelessWidget {
                         child: Container(
                           padding: const EdgeInsets.all(4),
                           decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.7),
+                            color: Colors.black.withValues(alpha: 0.68),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: const Icon(
                             Icons.download_done_rounded,
-                            size: 14,
+                            size: 13,
                             color: KomaraColors.onSurfaceSoft,
                           ),
                         ),
                       ),
-                    if (selected)
-                      Positioned(
-                        top: 8,
-                        right: 8,
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: AnimatedScale(
+                        scale: selected ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutBack,
                         child: CircleAvatar(
                           radius: 12,
                           backgroundColor: scheme.primary,
                           child: const Icon(Icons.check_rounded, size: 15, color: Colors.white),
                         ),
                       ),
+                    ),
                   ],
                 ),
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 7),
             Text(
               work.displayTitle,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleSmall,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(height: 1.22),
             ),
           ],
         ),
@@ -132,16 +160,19 @@ class KomaraCoverCard extends StatelessWidget {
   }
 }
 
+/// Memory-optimized cover renderer (`memCacheWidth: 360`, smooth fade-in, shimmer placeholder).
 class KomaraCoverImage extends StatelessWidget {
   final String coverUrl;
   final String title;
   final WorkMedium medium;
+  final int memCacheWidth;
 
   const KomaraCoverImage({
     super.key,
     required this.coverUrl,
     required this.title,
     this.medium = WorkMedium.manga,
+    this.memCacheWidth = 360,
   });
 
   @override
@@ -150,11 +181,19 @@ class KomaraCoverImage extends StatelessWidget {
       return CachedNetworkImage(
         imageUrl: coverUrl,
         fit: BoxFit.cover,
+        memCacheWidth: memCacheWidth,
+        fadeInDuration: const Duration(milliseconds: 220),
+        fadeOutDuration: const Duration(milliseconds: 120),
+        placeholder: (_, __) => const KomaraShimmer(),
         errorWidget: (_, __, ___) => _EditorialMonogramPoster(title: title, medium: medium),
       );
     }
     if (coverUrl.isNotEmpty && File(coverUrl).existsSync()) {
-      return Image.file(File(coverUrl), fit: BoxFit.cover);
+      return Image.file(
+        File(coverUrl),
+        fit: BoxFit.cover,
+        cacheWidth: memCacheWidth,
+      );
     }
     return _EditorialMonogramPoster(title: title, medium: medium);
   }
@@ -169,16 +208,16 @@ class _EditorialMonogramPoster extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hash = title.codeUnits.fold<int>(0, (acc, c) => acc + c * 31);
-    final palettes = [
-      [const Color(0xFF232735), const Color(0xFF151822)],
-      [const Color(0xFF2D2228), const Color(0xFF171318)],
-      [const Color(0xFF1E2B2A), const Color(0xFF121819)],
-      [const Color(0xFF2A2636), const Color(0xFF15131E)],
+    const palettes = [
+      [Color(0xFF222634), Color(0xFF141720)],
+      [Color(0xFF2B2127), Color(0xFF171317)],
+      [Color(0xFF1E292A), Color(0xFF121819)],
+      [Color(0xFF272434), Color(0xFF15131D)],
     ];
     final colors = palettes[hash % palettes.length];
     final initial = title.trim().isNotEmpty ? title.trim()[0].toUpperCase() : 'K';
 
-    return Container(
+    return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -186,50 +225,55 @@ class _EditorialMonogramPoster extends StatelessWidget {
           colors: colors,
         ),
       ),
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: KomaraColors.primaryVermilion.withValues(alpha: 0.22),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              medium.label.toUpperCase(),
-              style: const TextStyle(
-                color: KomaraColors.onSurfaceSoft,
-                fontSize: 9,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.8,
+      child: Padding(
+        padding: const EdgeInsets.all(11),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Text(
+                medium.label.toUpperCase(),
+                style: const TextStyle(
+                  color: KomaraColors.onSurfaceMuted,
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.9,
+                ),
               ),
             ),
-          ),
-          const Spacer(),
-          Text(
-            initial,
-            style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                  color: KomaraColors.onSurfaceSoft.withValues(alpha: 0.18),
-                  fontSize: 44,
-                ),
-          ),
-          Text(
-            title,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: KomaraColors.onSurfaceSoft,
-                ),
-          ),
-        ],
+            const Spacer(),
+            Text(
+              initial,
+              style: Theme.of(context).textTheme.displayLarge?.copyWith(
+                    color: KomaraColors.onSurfaceSoft.withValues(alpha: 0.14),
+                    fontSize: 42,
+                    height: 1.0,
+                  ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              title,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: KomaraColors.onSurfaceSoft,
+                    height: 1.2,
+                  ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// Incognito-aware AppBar: tints background to `incognitoTint` (#2B2338) with a
-/// compact `"Incognito"` pill whenever Incognito Mode is active.
+/// Smoothly animated Incognito-aware AppBar: crossfades background to `incognitoTint` (#2B2338)
+/// and animates the `"Incognito"` pill in/out without jarring jumps.
 PreferredSizeWidget buildKomaraAppBar({
   required BuildContext context,
   required Widget title,
@@ -237,34 +281,56 @@ PreferredSizeWidget buildKomaraAppBar({
   List<Widget> actions = const [],
   PreferredSizeWidget? bottom,
 }) {
-  return AppBar(
-    backgroundColor: incognito ? KomaraColors.incognitoTint : null,
-    title: Row(
-      children: [
-        Flexible(child: title),
-        if (incognito) ...[
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: KomaraColors.tertiaryAmber.withValues(alpha: 0.2),
-              borderRadius: KomaraRadii.pillBorder,
-              border: Border.all(color: KomaraColors.tertiaryAmber.withValues(alpha: 0.6)),
-            ),
-            child: const Text(
-              'Incognito',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: KomaraColors.tertiaryAmber,
-              ),
-            ),
-          ),
-        ],
-      ],
+  final baseBg = Theme.of(context).scaffoldBackgroundColor;
+  final targetBg = incognito ? KomaraColors.incognitoTint : baseBg;
+
+  return PreferredSize(
+    preferredSize: Size.fromHeight(
+      kToolbarHeight + (bottom?.preferredSize.height ?? 0),
     ),
-    actions: actions,
-    bottom: bottom,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      color: targetBg,
+      child: AppBar(
+        backgroundColor: Colors.transparent,
+        title: Row(
+          children: [
+            Flexible(child: title),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              child: incognito
+                  ? Padding(
+                      padding: const EdgeInsets.only(left: 10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: KomaraColors.tertiaryAmber.withValues(alpha: 0.18),
+                          borderRadius: KomaraRadii.pillBorder,
+                          border: Border.all(
+                            color: KomaraColors.tertiaryAmber.withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: const Text(
+                          'Incognito',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.2,
+                            color: KomaraColors.tertiaryAmber,
+                          ),
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+        actions: actions,
+        bottom: bottom,
+      ),
+    ),
   );
 }
 
