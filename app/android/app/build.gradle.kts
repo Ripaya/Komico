@@ -23,6 +23,10 @@ android {
         multiDexEnabled = true
     }
 
+    buildFeatures {
+        resValues = true
+    }
+
     flavorDimensions += "distribution"
     productFlavors {
         create("github") {

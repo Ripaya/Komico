@@ -1,18 +1,18 @@
 name: Feature Request
-description: Suggest an improvement or new capability for Tubiac
+description: Suggest an improvement or community metadata addition for Komara.
 labels: ["enhancement"]
 body:
   - type: textarea
-    id: summary
+    id: problem
     attributes:
-      label: Feature Summary
-      description: Clearly describe what you want to add or improve.
+      label: Problem or Goal
+      description: Explain how this improves reading, library organization, or community discovery.
     validations:
       required: true
-  - type: textarea
-    id: rationale
+  - type: checkboxes
+    id: antibloat
     attributes:
-      label: Motivation & Use Case
-      description: How would this improve your reading, tracking, or extension workflow?
-    validations:
-      required: true
+      label: Komara Anti-Bloat Check
+      options:
+        - label: Preserves the 4-tab navigation (Home, Shelf, Browse, Settings)
+        - label: Runs offline-first with zero paid or Node.js dependencies

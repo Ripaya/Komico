@@ -1,0 +1,76 @@
+// Gradle 9 / AGP 9 compatibility shim for legacy transitive Flutter plugins
+// (e.g. device_apps 2.2.0 and install_plugin 2.1.0 pulled in by anymex_extension_runtime_bridge).
+import org.gradle.api.JavaVersion
+import org.gradle.api.artifacts.dsl.RepositoryHandler
+
+def attachJcenter = { repoHandler ->
+    if (repoHandler != null) {
+        repoHandler.metaClass.jcenter = { -> repoHandler.mavenCentral() }
+        repoHandler.metaClass.jcenter = { Closure c -> repoHandler.mavenCentral(c) }
+    }
+}
+
+RepositoryHandler.metaClass.jcenter = { -> delegate.mavenCentral() }
+
+gradle.projectsLoaded { g ->
+    g.rootProject.allprojects { p ->
+        attachJcenter(p.buildscript.repositories)
+        attachJcenter(p.repositories)
+    }
+}
+
+gradle.beforeProject { proj ->
+    attachJcenter(proj.buildscript.repositories)
+    attachJcenter(proj.repositories)
+    proj.plugins.withId("com.android.library") {
+        def androidExt = proj.extensions.findByName("android")
+        if (androidExt != null) {
+            // AGP 9 removed proguard-android.txt; redirect legacy plugins (e.g. flutter_inappwebview_android)
+            // to proguard-android-optimize.txt automatically.
+            def origGetProguard = androidExt.metaClass.getMetaMethod("getDefaultProguardFile", [String] as Class[])
+            if (origGetProguard != null) {
+                androidExt.metaClass.getDefaultProguardFile = { String name ->
+                    def mapped = (name == "proguard-android.txt") ? "proguard-android-optimize.txt" : name
+                    return origGetProguard.invoke(delegate, mapped)
+                }
+            }
+            if (androidExt.hasProperty("namespace") && androidExt.namespace == null) {
+                def manifest = proj.file("src/main/AndroidManifest.xml")
+                if (manifest.exists()) {
+                    def matcher = (manifest.text =~ /package\s*=\s*"([^"]+)"/)
+                    if (matcher.find()) {
+                        androidExt.namespace = matcher.group(1)
+                    }
+                }
+                if (androidExt.namespace == null && proj.group != null && !proj.group.toString().isEmpty()) {
+                    androidExt.namespace = proj.group.toString()
+                }
+            }
+            proj.afterEvaluate {
+                try {
+                    def sdk = androidExt.compileSdkVersion
+                    if (sdk == null || (sdk instanceof String && sdk.startsWith("android-") && sdk.substring(8).toInteger() < 34)) {
+                        androidExt.compileSdk = 36
+                    }
+                } catch (Throwable ignored) {
+                    try {
+                        androidExt.compileSdk = 36
+                    } catch (Throwable ignored2) {}
+                }
+                try {
+                    def javaTarget = androidExt.compileOptions.targetCompatibility
+                    proj.tasks.matching { it.class.name.contains("KotlinCompile") }.configureEach { task ->
+                        try {
+                            if (task.hasProperty("compilerOptions")) {
+                                def jvmTargetClass = Class.forName("org.jetbrains.kotlin.gradle.dsl.JvmTarget")
+                                def targetName = javaTarget == JavaVersion.VERSION_1_8 ? "JVM_1_8"
+                                        : (javaTarget == JavaVersion.VERSION_11 ? "JVM_11" : "JVM_17")
+                                task.compilerOptions.jvmTarget.set(jvmTargetClass.valueOf(targetName))
+                            }
+                        } catch (Throwable ignored3) {}
+                    }
+                } catch (Throwable ignored4) {}
+            }
+        }
+    }
+}

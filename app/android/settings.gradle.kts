@@ -26,3 +26,5 @@ plugins {
 }
 
 include(":app")
+
+apply(from = "gradle/legacy-plugins-compat.gradle")
