@@ -77,14 +77,25 @@ gradle.beforeProject { proj ->
         } catch (Throwable ignored) {}
 
         try {
-            def javaTarget = androidExt.compileOptions.targetCompatibility
-            proj.tasks.matching { it.class.name.contains("KotlinCompile") }.configureEach { task ->
+            def jvmTargetClass = Class.forName("org.jetbrains.kotlin.gradle.dsl.JvmTarget")
+            def jvm17 = jvmTargetClass.valueOf("JVM_17")
+
+            def kotlinExt = proj.extensions.findByName("kotlin")
+            if (kotlinExt != null && kotlinExt.hasProperty("compilerOptions")) {
+                try {
+                    kotlinExt.compilerOptions.jvmTarget.set(jvm17)
+                } catch (Throwable ignored) {}
+            }
+            try {
+                if (androidExt.hasProperty("kotlinOptions")) {
+                    androidExt.kotlinOptions.jvmTarget = "17"
+                }
+            } catch (Throwable ignored) {}
+
+            proj.tasks.matching { it.name.contains("Kotlin") || it.class.name.contains("Kotlin") }.configureEach { task ->
                 try {
                     if (task.hasProperty("compilerOptions")) {
-                        def jvmTargetClass = Class.forName("org.jetbrains.kotlin.gradle.dsl.JvmTarget")
-                        def targetName = javaTarget == JavaVersion.VERSION_1_8 ? "JVM_1_8"
-                                : (javaTarget == JavaVersion.VERSION_11 ? "JVM_11" : "JVM_17")
-                        task.compilerOptions.jvmTarget.set(jvmTargetClass.valueOf(targetName))
+                        task.compilerOptions.jvmTarget.set(jvm17)
                     }
                 } catch (Throwable ignored3) {}
                 try {
