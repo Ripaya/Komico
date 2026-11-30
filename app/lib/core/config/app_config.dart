@@ -18,7 +18,7 @@ const String kRawReleaseChannel = String.fromEnvironment(
 
 const String kAppVersion = String.fromEnvironment(
   'KOMARA_VERSION',
-  defaultValue: '1.0.0',
+  defaultValue: '0.1.0',
 );
 
 enum KomaraReleaseChannel {

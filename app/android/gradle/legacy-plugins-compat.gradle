@@ -77,13 +77,11 @@ gradle.beforeProject { proj ->
         } catch (Throwable ignored) {}
 
         try {
-            def jvmTargetClass = Class.forName("org.jetbrains.kotlin.gradle.dsl.JvmTarget")
-            def jvm17 = jvmTargetClass.valueOf("JVM_17")
-
             def kotlinExt = proj.extensions.findByName("kotlin")
             if (kotlinExt != null && kotlinExt.hasProperty("compilerOptions")) {
                 try {
-                    kotlinExt.compilerOptions.jvmTarget.set(jvm17)
+                    def jvmTargetClass = kotlinExt.class.classLoader.loadClass("org.jetbrains.kotlin.gradle.dsl.JvmTarget")
+                    kotlinExt.compilerOptions.jvmTarget.set(jvmTargetClass.valueOf("JVM_17"))
                 } catch (Throwable ignored) {}
             }
             try {
@@ -95,7 +93,8 @@ gradle.beforeProject { proj ->
             proj.tasks.matching { it.name.contains("Kotlin") || it.class.name.contains("Kotlin") }.configureEach { task ->
                 try {
                     if (task.hasProperty("compilerOptions")) {
-                        task.compilerOptions.jvmTarget.set(jvm17)
+                        def jvmTargetClass = task.class.classLoader.loadClass("org.jetbrains.kotlin.gradle.dsl.JvmTarget")
+                        task.compilerOptions.jvmTarget.set(jvmTargetClass.valueOf("JVM_17"))
                     }
                 } catch (Throwable ignored3) {}
                 try {

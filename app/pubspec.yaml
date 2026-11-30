@@ -1,7 +1,7 @@
 name: komara
 description: "Komara (ripe.komara) — Offline-first sequential art reader, cross-medium library organizer, and sovereign community tracker."
 publish_to: 'none'
-version: 1.0.0+1
+version: 0.1.0+1
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

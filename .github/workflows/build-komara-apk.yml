@@ -3,23 +3,30 @@ name: Build & Release Komara APKs (Alpha / Beta / Stable)
 on:
   push:
     branches: [main]
-    tags:
-      - "v*"
   pull_request:
     branches: [main]
   workflow_dispatch:
     inputs:
       channel:
-        description: "Release channel"
+        description: "Release channel (Alpha is automated on main; Beta & Stable are manual)"
         required: true
-        default: "alpha"
+        default: "beta"
         type: choice
         options:
           - alpha
           - beta
           - stable
-      version_tag:
-        description: "Version tag for beta/stable (e.g. v1.0.0-beta.1 or v1.0.0)"
+      bump_type:
+        description: "Version bump for Beta/Stable (auto: major after 10 minor stable releases)"
+        required: true
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - minor
+          - major
+      version_override:
+        description: "Optional explicit x.y.z version override (e.g. 1.0.0)"
         required: false
         default: ""
         type: string
@@ -44,41 +51,68 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Resolve Release Channel & Tag
+      - name: Resolve Release Channel & x.y.z Version
         id: meta
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             CHANNEL="${{ inputs.channel }}"
-            TAG="${{ inputs.version_tag }}"
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-            if [[ "$TAG" == *"-alpha"* ]]; then
-              CHANNEL="alpha"
-            elif [[ "$TAG" == *"-beta"* ]]; then
-              CHANNEL="beta"
-            else
-              CHANNEL="stable"
-            fi
           else
             CHANNEL="alpha"
-            TAG="alpha"
           fi
 
-          if [ "$CHANNEL" = "alpha" ]; then
-            TAG="alpha"
-          fi
+          BASE_VER=$(grep -E '^version:' app/pubspec.yaml | head -n1 | sed -E 's/^version:\s*([^+]+).*/\1/' | tr -d '[:space:]')
+          IFS='.' read -r X Y Z <<< "$BASE_VER"
+          X=${X:-0}
+          Y=${Y:-1}
+          Z=${Z:-0}
 
-          VERSION="${TAG#v}"
+          OVERRIDE=$(echo "${{ inputs.version_override }}" | tr -d '[:space:]')
+          BUMP="${{ inputs.bump_type }}"
+
           if [ "$CHANNEL" = "alpha" ]; then
-            VERSION="1.0.0-alpha.${GITHUB_RUN_NUMBER}"
+            # Count commits since the commit that last set X.Y.* in app/pubspec.yaml,
+            # so Z increments per alpha commit and resets to 0 whenever X or Y changes.
+            BASE_COMMIT=$(git log -n 1 --format=%H -S "version: ${X}.${Y}." -- app/pubspec.yaml || true)
+            if [ -n "$BASE_COMMIT" ]; then
+              Z=$(git rev-list --count "${BASE_COMMIT}..HEAD")
+            else
+              Z=$(git rev-list --count HEAD)
+            fi
+            VERSION="${X}.${Y}.${Z}"
+            TAG="alpha"
+          elif [ "$CHANNEL" = "beta" ]; then
+            if [ -n "$OVERRIDE" ]; then
+              VERSION="$OVERRIDE"
+            else
+              Y=$((Y + 1))
+              Z=0
+              VERSION="${X}.${Y}.${Z}"
+            fi
+            TAG="v${VERSION}-beta"
+          else
+            if [ -n "$OVERRIDE" ]; then
+              VERSION="$OVERRIDE"
+            elif [ "$BUMP" = "major" ] || { [ "$BUMP" = "auto" ] && [ "$Y" -ge 10 ]; }; then
+              X=$((X + 1))
+              Y=0
+              Z=0
+              VERSION="${X}.${Y}.${Z}"
+            else
+              Y=$((Y + 1))
+              Z=0
+              VERSION="${X}.${Y}.${Z}"
+            fi
+            TAG="v${VERSION}"
           fi
 
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Resolved channel=$CHANNEL, tag=$TAG, version=$VERSION"
+          echo "Resolved channel=$CHANNEL, tag=$TAG, version=$VERSION (build=${GITHUB_RUN_NUMBER})"
 
       - uses: actions/setup-java@v4
         with:
@@ -180,20 +214,38 @@ jobs:
           name: komara-apks-${{ steps.meta.outputs.channel }}
           path: release-assets/*.apk
 
+      - name: Bump Version & Tag for Manual Beta / Stable Releases
+        if: github.event_name == 'workflow_dispatch' && steps.meta.outputs.channel != 'alpha'
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          CHANNEL: ${{ steps.meta.outputs.channel }}
+        run: |
+          sed -i -E "s/^version: .*/version: ${VERSION}+${GITHUB_RUN_NUMBER}/" app/pubspec.yaml
+          git config user.name "komara-release-bot"
+          git config user.email "bot@komara.local"
+          git add app/pubspec.yaml
+          git diff --cached --quiet || git commit -m "chore(release): ${CHANNEL} ${TAG} [skip ci]"
+          git push origin HEAD:main
+          git tag -f "$TAG"
+          git push origin "refs/tags/${TAG}" --force
+
       - name: Publish GitHub Release
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CHANNEL: ${{ steps.meta.outputs.channel }}
           TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
           SHA: ${{ github.sha }}
         run: |
           if [ "$CHANNEL" = "alpha" ]; then
-            NOTES="Rolling Alpha build (\`${SHA:0:7}\`, run #${GITHUB_RUN_NUMBER}). Highly unstable developer preview. Package ID uses \`.a_dev\` and a separate alpha signing key so it never overwrites Beta or Stable."
+            NOTES="Rolling Alpha build \`v${VERSION}\` (build #${GITHUB_RUN_NUMBER}, \`${SHA:0:7}\`). Highly unstable developer preview. Package ID uses \`.a_dev\` and a dedicated alpha signing key so it upgrades seamlessly between Alpha builds without affecting Beta or Stable."
             if gh release view alpha >/dev/null 2>&1; then
               gh release edit alpha \
-                --title "Komara Alpha (Rolling)" \
+                --title "Komara Alpha (Rolling · v${VERSION})" \
                 --notes "$NOTES" \
                 --prerelease \
                 --latest=false
@@ -201,40 +253,32 @@ jobs:
             else
               gh release create alpha release-assets/*.apk \
                 --target "$SHA" \
-                --title "Komara Alpha (Rolling)" \
+                --title "Komara Alpha (Rolling · v${VERSION})" \
                 --notes "$NOTES" \
                 --prerelease \
                 --latest=false
             fi
           elif [ "$CHANNEL" = "beta" ]; then
-            if [ -z "$TAG" ]; then
-              echo "Beta release requires a version tag (e.g. v1.0.0-beta.1)."
-              exit 1
-            fi
-            NOTES="Komara Beta release \`${TAG}\` (\`${SHA:0:7}\`). Built for community testing; shares the Stable signing key for seamless upgrades."
+            NOTES="Komara Beta release \`v${VERSION}\` (build #${GITHUB_RUN_NUMBER}, \`${SHA:0:7}\`). Community testing build; shares the Stable signing key for seamless upgrades."
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release upload "$TAG" release-assets/*.apk --clobber
             else
               gh release create "$TAG" release-assets/*.apk \
-                --target "$SHA" \
-                --title "Komara ${TAG} (Beta)" \
+                --target "$TAG" \
+                --title "Komara v${VERSION} (Beta)" \
                 --notes "$NOTES" \
                 --prerelease \
                 --latest=false
             fi
           else
-            if [ -z "$TAG" ]; then
-              echo "Stable release requires a version tag (e.g. v1.0.0)."
-              exit 1
-            fi
-            NOTES="Komara Stable release \`${TAG}\` (\`${SHA:0:7}\`)."
+            NOTES="Komara Stable release \`v${VERSION}\` (build #${GITHUB_RUN_NUMBER}, \`${SHA:0:7}\`)."
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release edit "$TAG" --latest=true --prerelease=false
               gh release upload "$TAG" release-assets/*.apk --clobber
             else
               gh release create "$TAG" release-assets/*.apk \
-                --target "$SHA" \
-                --title "Komara ${TAG}" \
+                --target "$TAG" \
+                --title "Komara v${VERSION}" \
                 --notes "$NOTES" \
                 --prerelease=false \
                 --latest=true
