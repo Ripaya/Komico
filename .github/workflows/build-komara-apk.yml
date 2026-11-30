@@ -1,11 +1,31 @@
-name: Build Komara APKs (GitHub & Play Store)
+name: Build & Release Komara APKs (Alpha / Beta / Stable)
 
 on:
   push:
     branches: [main]
+    tags:
+      - "v*"
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel"
+        required: true
+        default: "alpha"
+        type: choice
+        options:
+          - alpha
+          - beta
+          - stable
+      version_tag:
+        description: "Version tag for beta/stable (e.g. v1.0.0-beta.1 or v1.0.0)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   verify-edge-python:
@@ -24,32 +44,199 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve Release Channel & Tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            CHANNEL="${{ inputs.channel }}"
+            TAG="${{ inputs.version_tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            if [[ "$TAG" == *"-alpha"* ]]; then
+              CHANNEL="alpha"
+            elif [[ "$TAG" == *"-beta"* ]]; then
+              CHANNEL="beta"
+            else
+              CHANNEL="stable"
+            fi
+          else
+            CHANNEL="alpha"
+            TAG="alpha"
+          fi
+
+          if [ "$CHANNEL" = "alpha" ]; then
+            TAG="alpha"
+          fi
+
+          VERSION="${TAG#v}"
+          if [ "$CHANNEL" = "alpha" ]; then
+            VERSION="1.0.0-alpha.${GITHUB_RUN_NUMBER}"
+          fi
+
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved channel=$CHANNEL, tag=$TAG, version=$VERSION"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
+      - name: Prepare Channel Signing Keystore
+        id: signing
+        shell: bash
+        env:
+          CHANNEL: ${{ steps.meta.outputs.channel }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALPHA_KEYSTORE_BASE64: ${{ secrets.ALPHA_KEYSTORE_BASE64 }}
+          ALPHA_KEYSTORE_PASSWORD: ${{ secrets.ALPHA_KEYSTORE_PASSWORD }}
+          ALPHA_KEY_ALIAS: ${{ secrets.ALPHA_KEY_ALIAS }}
+          ALPHA_KEY_PASSWORD: ${{ secrets.ALPHA_KEY_PASSWORD }}
+        run: |
+          if [ "$CHANNEL" = "alpha" ]; then
+            if [ -n "$ALPHA_KEYSTORE_BASE64" ]; then
+              echo "$ALPHA_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/alpha-release.keystore"
+              echo "KOMARA_ALPHA_KEYSTORE_PATH=$RUNNER_TEMP/alpha-release.keystore" >> "$GITHUB_ENV"
+              echo "KOMARA_ALPHA_KEYSTORE_PASSWORD=$ALPHA_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+              echo "KOMARA_ALPHA_KEY_ALIAS=$ALPHA_KEY_ALIAS" >> "$GITHUB_ENV"
+              echo "KOMARA_ALPHA_KEY_PASSWORD=$ALPHA_KEY_PASSWORD" >> "$GITHUB_ENV"
+            fi
+          else
+            # Beta and Stable share the same release signing key.
+            if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+              echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+              echo "KOMARA_RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+              echo "KOMARA_RELEASE_KEYSTORE_PASSWORD=$RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+              echo "KOMARA_RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS" >> "$GITHUB_ENV"
+              echo "KOMARA_RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
+            fi
+          fi
+
       - name: Install Flutter Dependencies
         working-directory: app
         run: flutter pub get
+
       - name: Run Flutter Analyze
         working-directory: app
         run: flutter analyze
+
       - name: Run Flutter Unit & Widget Tests
         working-directory: app
         run: flutter test
+
       - name: Build GitHub Flavor APK (Opt-In Extension Support)
         working-directory: app
-        run: flutter build apk --release --flavor github --dart-define=KOMARA_ALLOW_EXTENSIONS=true
+        env:
+          KOMARA_CHANNEL: ${{ steps.meta.outputs.channel }}
+        run: |
+          flutter build apk --release \
+            --flavor github \
+            --build-number=${{ github.run_number }} \
+            --build-name=${{ steps.meta.outputs.version }} \
+            --dart-define=KOMARA_ALLOW_EXTENSIONS=true \
+            --dart-define=KOMARA_CHANNEL=${{ steps.meta.outputs.channel }} \
+            --dart-define=KOMARA_VERSION=${{ steps.meta.outputs.version }}
+
       - name: Build Play Store Clean Flavor APK (No Extension Permissions)
         working-directory: app
-        run: flutter build apk --release --flavor playstore --dart-define=KOMARA_ALLOW_EXTENSIONS=false
+        env:
+          KOMARA_CHANNEL: ${{ steps.meta.outputs.channel }}
+        run: |
+          flutter build apk --release \
+            --flavor playstore \
+            --build-number=${{ github.run_number }} \
+            --build-name=${{ steps.meta.outputs.version }} \
+            --dart-define=KOMARA_ALLOW_EXTENSIONS=false \
+            --dart-define=KOMARA_CHANNEL=${{ steps.meta.outputs.channel }} \
+            --dart-define=KOMARA_VERSION=${{ steps.meta.outputs.version }}
+
+      - name: Package Channel Release APKs
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          CHANNEL="${{ steps.meta.outputs.channel }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          if [ "$CHANNEL" = "alpha" ]; then
+            cp app/build/app/outputs/flutter-apk/app-github-release.apk "release-assets/komara-alpha-github.apk"
+            cp app/build/app/outputs/flutter-apk/app-playstore-release.apk "release-assets/komara-alpha-playstore.apk"
+          else
+            cp app/build/app/outputs/flutter-apk/app-github-release.apk "release-assets/komara-${TAG}-github.apk"
+            cp app/build/app/outputs/flutter-apk/app-playstore-release.apk "release-assets/komara-${TAG}-playstore.apk"
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
-          name: komara-apks
-          path: |
-            app/build/app/outputs/flutter-apk/app-github-release.apk
-            app/build/app/outputs/flutter-apk/app-playstore-release.apk
+          name: komara-apks-${{ steps.meta.outputs.channel }}
+          path: release-assets/*.apk
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHANNEL: ${{ steps.meta.outputs.channel }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$CHANNEL" = "alpha" ]; then
+            NOTES="Rolling Alpha build (\`${SHA:0:7}\`, run #${GITHUB_RUN_NUMBER}). Highly unstable developer preview. Package ID uses \`.a_dev\` and a separate alpha signing key so it never overwrites Beta or Stable."
+            if gh release view alpha >/dev/null 2>&1; then
+              gh release edit alpha \
+                --title "Komara Alpha (Rolling)" \
+                --notes "$NOTES" \
+                --prerelease \
+                --latest=false
+              gh release upload alpha release-assets/*.apk --clobber
+            else
+              gh release create alpha release-assets/*.apk \
+                --target "$SHA" \
+                --title "Komara Alpha (Rolling)" \
+                --notes "$NOTES" \
+                --prerelease \
+                --latest=false
+            fi
+          elif [ "$CHANNEL" = "beta" ]; then
+            if [ -z "$TAG" ]; then
+              echo "Beta release requires a version tag (e.g. v1.0.0-beta.1)."
+              exit 1
+            fi
+            NOTES="Komara Beta release \`${TAG}\` (\`${SHA:0:7}\`). Built for community testing; shares the Stable signing key for seamless upgrades."
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" release-assets/*.apk --clobber
+            else
+              gh release create "$TAG" release-assets/*.apk \
+                --target "$SHA" \
+                --title "Komara ${TAG} (Beta)" \
+                --notes "$NOTES" \
+                --prerelease \
+                --latest=false
+            fi
+          else
+            if [ -z "$TAG" ]; then
+              echo "Stable release requires a version tag (e.g. v1.0.0)."
+              exit 1
+            fi
+            NOTES="Komara Stable release \`${TAG}\` (\`${SHA:0:7}\`)."
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release edit "$TAG" --latest=true --prerelease=false
+              gh release upload "$TAG" release-assets/*.apk --clobber
+            else
+              gh release create "$TAG" release-assets/*.apk \
+                --target "$SHA" \
+                --title "Komara ${TAG}" \
+                --notes "$NOTES" \
+                --prerelease=false \
+                --latest=true
+            fi
+          fi

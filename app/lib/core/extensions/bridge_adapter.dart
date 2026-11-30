@@ -1,13 +1,10 @@
 import 'package:anymex_extension_runtime_bridge/anymex_extension_runtime_bridge.dart' as bridge;
 import 'package:get/get.dart';
 
+import '../config/app_config.dart';
 import 'content_source.dart';
 
-/// Compile-time switch: true on GitHub/Obtainium flavor, false on Play Store Clean flavor.
-const bool kAllowExtensionRuntime = bool.fromEnvironment(
-  'KOMARA_ALLOW_EXTENSIONS',
-  defaultValue: true,
-);
+export '../config/app_config.dart' show kAllowExtensionRuntime;
 
 /// Strictly opt-in adapter wrapping RyanYuuki/AnymeXExtensionRuntimeBridge behind [ContentSource].
 ///

@@ -12,13 +12,19 @@ jobs:
   export-d1-snapshot:
     name: Export Anonymized Komara Social D1 Snapshot
     runs-on: ubuntu-latest
-    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+    # The `secrets` context is not available in `jobs.<job_id>.if` (only github,
+    # needs, vars and inputs are). Expose the check through `env` instead and gate
+    # the steps that need Cloudflare credentials.
+    env:
+      D1_SNAPSHOT_ENABLED: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.D1_DATABASE_ID != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        if: env.D1_SNAPSHOT_ENABLED == 'true'
         with:
           python-version: "3.11"
       - name: Export Public D1 Tables via Cloudflare REST API
+        if: env.D1_SNAPSHOT_ENABLED == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -59,6 +65,7 @@ jobs:
           out.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
           PY
       - name: Commit Daily Snapshot
+        if: env.D1_SNAPSHOT_ENABLED == 'true'
         run: |
           git config user.name "komara-snapshot-bot"
           git config user.email "bot@komara.local"

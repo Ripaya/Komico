@@ -18,6 +18,8 @@ app/android/app/release/
 app/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
 *.jks
 *.keystore
+signing.properties
+.ci-build-log.txt
 
 # Python
 __pycache__/

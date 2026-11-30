@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:komara/app.dart';
+import 'package:komara/core/config/app_config.dart';
 import 'package:komara/core/backup/csv_importers.dart';
 import 'package:komara/core/backup/komara_backup_service.dart';
 import 'package:komara/core/backup/tachibk_codec.dart';
@@ -485,5 +486,15 @@ void main() {
     expect(find.text('Shelf'), findsOneWidget);
     expect(find.text('Browse'), findsOneWidget);
     expect(find.text('Settings'), findsOneWidget);
+  });
+
+  test('KomaraReleaseChannel parses alpha, beta, stable with alpha fallback', () {
+    expect(KomaraReleaseChannel.parse('alpha'), KomaraReleaseChannel.alpha);
+    expect(KomaraReleaseChannel.parse('BETA'), KomaraReleaseChannel.beta);
+    expect(KomaraReleaseChannel.parse(' stable '), KomaraReleaseChannel.stable);
+    expect(KomaraReleaseChannel.parse('unknown'), KomaraReleaseChannel.alpha);
+    expect(KomaraReleaseChannel.alpha.displayName, 'Alpha');
+    expect(KomaraReleaseChannel.beta.displayName, 'Beta');
+    expect(KomaraReleaseChannel.stable.displayName, 'Stable');
   });
 }

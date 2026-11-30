@@ -1,5 +1,11 @@
 // Gradle 9 / AGP 9 compatibility shim for legacy transitive Flutter plugins
 // (e.g. device_apps 2.2.0 and install_plugin 2.1.0 pulled in by anymex_extension_runtime_bridge).
+//
+// Those plugins still declare `compileSdkVersion 28/30` and rely on AGP's old Java 8
+// default. AGP 9 compiles against Java 17 by default and refuses to build Java 9+
+// sources below API 30 ("In order to compile Java 9+ source, please set
+// compileSdkVersion to 30 or above"), so every Android library subproject is pinned
+// to the same SDK/Java level as the app module.
 import org.gradle.api.JavaVersion
 import org.gradle.api.artifacts.dsl.RepositoryHandler
 
@@ -22,18 +28,14 @@ gradle.projectsLoaded { g ->
 gradle.beforeProject { proj ->
     attachJcenter(proj.buildscript.repositories)
     attachJcenter(proj.repositories)
-    proj.plugins.withId("com.android.library") {
+
+    // Register this callback before AGP registers its own afterEvaluate hook, so the
+    // overrides below are visible when AGP finalizes its DSL and creates variants.
+    proj.afterEvaluate {
         def androidExt = proj.extensions.findByName("android")
-        if (androidExt != null) {
-            // AGP 9 removed proguard-android.txt; redirect legacy plugins (e.g. flutter_inappwebview_android)
-            // to proguard-android-optimize.txt automatically.
-            def origGetProguard = androidExt.metaClass.getMetaMethod("getDefaultProguardFile", [String] as Class[])
-            if (origGetProguard != null) {
-                androidExt.metaClass.getDefaultProguardFile = { String name ->
-                    def mapped = (name == "proguard-android.txt") ? "proguard-android-optimize.txt" : name
-                    return origGetProguard.invoke(delegate, mapped)
-                }
-            }
+        if (androidExt == null) return
+
+        try {
             if (androidExt.hasProperty("namespace") && androidExt.namespace == null) {
                 def manifest = proj.file("src/main/AndroidManifest.xml")
                 if (manifest.exists()) {
@@ -46,30 +48,81 @@ gradle.beforeProject { proj ->
                     androidExt.namespace = proj.group.toString()
                 }
             }
-            proj.afterEvaluate {
+        } catch (Throwable ignored) {}
+
+        if (!proj.plugins.hasPlugin("com.android.library")) return
+
+        def previousSdk = null
+        try {
+            previousSdk = androidExt.compileSdk
+        } catch (Throwable ignored) {
+            try {
+                previousSdk = androidExt.compileSdkVersion
+            } catch (Throwable ignored2) {}
+        }
+
+        try {
+            androidExt.compileSdk = 36
+        } catch (Throwable ignored) {}
+        try {
+            androidExt.compileSdkVersion = "android-36"
+        } catch (Throwable ignored) {}
+        try {
+            androidExt.compileSdkVersion(36)
+        } catch (Throwable ignored) {}
+
+        try {
+            androidExt.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
+            androidExt.compileOptions.targetCompatibility = JavaVersion.VERSION_17
+        } catch (Throwable ignored) {}
+
+        try {
+            def javaTarget = androidExt.compileOptions.targetCompatibility
+            proj.tasks.matching { it.class.name.contains("KotlinCompile") }.configureEach { task ->
                 try {
-                    def sdk = androidExt.compileSdkVersion
-                    if (sdk == null || (sdk instanceof String && sdk.startsWith("android-") && sdk.substring(8).toInteger() < 34)) {
-                        androidExt.compileSdk = 36
+                    if (task.hasProperty("compilerOptions")) {
+                        def jvmTargetClass = Class.forName("org.jetbrains.kotlin.gradle.dsl.JvmTarget")
+                        def targetName = javaTarget == JavaVersion.VERSION_1_8 ? "JVM_1_8"
+                                : (javaTarget == JavaVersion.VERSION_11 ? "JVM_11" : "JVM_17")
+                        task.compilerOptions.jvmTarget.set(jvmTargetClass.valueOf(targetName))
                     }
-                } catch (Throwable ignored) {
-                    try {
-                        androidExt.compileSdk = 36
-                    } catch (Throwable ignored2) {}
+                } catch (Throwable ignored3) {}
+                try {
+                    if (task.hasProperty("kotlinOptions")) {
+                        task.kotlinOptions.jvmTarget = "17"
+                    }
+                } catch (Throwable ignored5) {}
+            }
+        } catch (Throwable ignored4) {}
+
+        println "[legacy-plugins-compat] ${proj.path}: compileSdk ${previousSdk ?: 'unset'} -> 36, Java/Kotlin target -> 17"
+    }
+
+    proj.plugins.withId("com.android.library") {
+        def androidExt = proj.extensions.findByName("android")
+        if (androidExt != null) {
+            try {
+                androidExt.compileSdk = 36
+            } catch (Throwable ignored) {}
+            try {
+                androidExt.compileSdkVersion = "android-36"
+            } catch (Throwable ignored) {}
+            try {
+                androidExt.compileSdkVersion(36)
+            } catch (Throwable ignored) {}
+            try {
+                androidExt.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
+                androidExt.compileOptions.targetCompatibility = JavaVersion.VERSION_17
+            } catch (Throwable ignored) {}
+
+            // AGP 9 removed proguard-android.txt; redirect legacy plugins (e.g. flutter_inappwebview_android)
+            // to proguard-android-optimize.txt automatically.
+            def origGetProguard = androidExt.metaClass.getMetaMethod("getDefaultProguardFile", [String] as Class[])
+            if (origGetProguard != null) {
+                androidExt.metaClass.getDefaultProguardFile = { String name ->
+                    def mapped = (name == "proguard-android.txt") ? "proguard-android-optimize.txt" : name
+                    return origGetProguard.invoke(delegate, mapped)
                 }
-                try {
-                    def javaTarget = androidExt.compileOptions.targetCompatibility
-                    proj.tasks.matching { it.class.name.contains("KotlinCompile") }.configureEach { task ->
-                        try {
-                            if (task.hasProperty("compilerOptions")) {
-                                def jvmTargetClass = Class.forName("org.jetbrains.kotlin.gradle.dsl.JvmTarget")
-                                def targetName = javaTarget == JavaVersion.VERSION_1_8 ? "JVM_1_8"
-                                        : (javaTarget == JavaVersion.VERSION_11 ? "JVM_11" : "JVM_17")
-                                task.compilerOptions.jvmTarget.set(jvmTargetClass.valueOf(targetName))
-                            }
-                        } catch (Throwable ignored3) {}
-                    }
-                } catch (Throwable ignored4) {}
             }
         }
     }
