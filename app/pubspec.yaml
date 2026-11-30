@@ -35,7 +35,7 @@ dependencies:
   dio: ^5.8.0+1
   flutter_inappwebview: ^6.1.5
   url_launcher: ^6.3.1
-  workmanager: ^0.5.2
+  workmanager: ^0.10.0
   intl: ^0.20.2
 
   # Security, Biometrics & Native Cryptography
