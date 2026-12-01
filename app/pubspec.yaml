@@ -41,7 +41,7 @@ dependencies:
   # Security, Biometrics & Native Cryptography
   cryptography: ^2.7.0
   crypto: ^3.0.7
-  local_auth: ^2.3.0
+  local_auth: ^3.0.2
 
   # Opt-In Extension Runtime Bridge (strictly initialized only when user opts in)
   get: ^4.7.3
