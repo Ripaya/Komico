@@ -16,7 +16,7 @@ dependencies:
 
   # Design & Media
   dynamic_color: ^1.7.0
-  google_fonts: ^6.2.1
+  google_fonts: ^9.0.0
   cached_network_image: ^3.4.1
 
   # Storage, Local Vault & Backup
