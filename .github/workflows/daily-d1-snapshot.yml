@@ -19,7 +19,7 @@ jobs:
       D1_SNAPSHOT_ENABLED: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.D1_DATABASE_ID != '' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: env.D1_SNAPSHOT_ENABLED == 'true'
         with:
           python-version: "3.11"
