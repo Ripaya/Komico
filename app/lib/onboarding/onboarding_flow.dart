@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -117,9 +117,50 @@ class _OnboardingFlowScreenState extends ConsumerState<OnboardingFlowScreen> {
         createdAt: DateTime.now().toUtc(),
       );
       await ref.read(komicoManagerProvider.notifier).saveProfile(profile);
-      _goToStep(1);
+      if (mounted && passkey.accessPassword != null) {
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Encrypted Access Password'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Generated and encrypted locally with Android Keystore. It does not exist on any external server.',
+                ),
+                const SizedBox(height: 12),
+                SelectableText(
+                  passkey.accessPassword!,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: passkey.accessPassword!));
+                },
+                child: const Text('Copy'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Continue'),
+              ),
+            ],
+          ),
+        );
+      }
+      if (mounted) _goToStep(1);
     } catch (e) {
-      setState(() => _stepError = 'Could not generate Passkey: $e');
+      if (mounted) {
+        setState(() => _stepError = 'Could not generate Access Password: $e');
+      }
     } finally {
       if (mounted) setState(() => _isCreatingPasskey = false);
     }
@@ -167,8 +208,8 @@ class _OnboardingFlowScreenState extends ConsumerState<OnboardingFlowScreen> {
   void _showStepHelpSheet() {
     final (title, body) = switch (_step) {
       0 => (
-          'Profile & Passkey',
-          'Your nickname appears inside Komico, while your unique username is reserved via a device Passkey powered by Android Credential Manager. Your profile JSON is stored in your own Google Drive or GitHub Secret Gist.',
+          'Profile & Access Password',
+          'Your nickname appears inside Komico, while your unique account is protected by an Android Keystore-encrypted Access Password that never leaves your device. Your profile JSON is stored in your own Google Drive or GitHub Secret Gist.',
         ),
       1 => (
           'Content Preferences',
@@ -290,7 +331,7 @@ class _OnboardingFlowScreenState extends ConsumerState<OnboardingFlowScreen> {
           Text('Set up your profile', style: Theme.of(context).textTheme.displaySmall),
           const SizedBox(height: 8),
           Text(
-            'Choose a display nickname and unique handle secured by your device Passkey.',
+            'Choose a display nickname and unique handle secured by an Android-encrypted local Access Password.',
             style: Theme.of(context).textTheme.bodyMedium,
           ),
           SizedBox(height: spacing.sectionGap),
@@ -350,7 +391,7 @@ class _OnboardingFlowScreenState extends ConsumerState<OnboardingFlowScreen> {
           SizedBox(height: spacing.sectionGap),
           ElevatedButton(
             onPressed: _isCreatingPasskey ? null : _completeStep1,
-            child: Text(_isCreatingPasskey ? 'Creating Passkey…' : 'Continue & Create Passkey'),
+            child: Text(_isCreatingPasskey ? 'Encrypting Access Key…' : 'Continue & Create Access Key'),
           ),
         ],
       ),

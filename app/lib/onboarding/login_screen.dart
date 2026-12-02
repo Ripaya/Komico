@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/theme/komico_theme.dart';
@@ -70,6 +71,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
 
   Future<void> _handleGitHubAuth() async {
     if (!_canProceed) return;
+    final buildConfig = ref.read(buildConfigProvider);
+    if (buildConfig.githubClientId.isEmpty) {
+      await _showGitHubTokenSheet();
+      return;
+    }
+
     setState(() {
       _isBusy = true;
       _errorMessage = null;
@@ -94,6 +101,126 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
+  }
+
+  Future<void> _showGitHubTokenSheet() async {
+    final tokenController = TextEditingController();
+    String? sheetError;
+    bool sheetBusy = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              20,
+              24,
+              MediaQuery.of(ctx).viewInsets.bottom + 28,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Connect GitHub Vault', style: Theme.of(ctx).textTheme.headlineMedium),
+                const SizedBox(height: 8),
+                Text(
+                  'Create a GitHub Personal Access Token with the "gist" and "read:user" scopes. It is encrypted locally in Android Keystore and never shared.',
+                  style: Theme.of(ctx).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    const url =
+                        'https://github.com/settings/tokens/new?scopes=gist,read:user&description=Komico+Cloud+Vault';
+                    try {
+                      await const MethodChannel('ripe.komico/device_controls')
+                          .invokeMethod('openUrl', {'url': url});
+                    } catch (_) {
+                      await Clipboard.setData(const ClipboardData(text: url));
+                      if (ctx.mounted) {
+                        setSheetState(() {
+                          sheetError = 'URL copied to clipboard—open it in your browser to create a token.';
+                        });
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                  label: const Text('Generate Token on GitHub'),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: tokenController,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    labelText: 'GitHub Personal Access Token',
+                    hintText: 'ghp_... or github_pat_...',
+                  ),
+                ),
+                if (sheetError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    sheetError!,
+                    style: const TextStyle(color: Colors.redAccent, fontSize: 13),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: sheetBusy
+                      ? null
+                      : () async {
+                          setSheetState(() {
+                            sheetBusy = true;
+                            sheetError = null;
+                          });
+                          try {
+                            final authSync = ref.read(authAndSyncServiceProvider);
+                            final snapshot = await authSync.signInWithGitHubToken(
+                              tokenController.text,
+                              isSignUp: _isSignUpMode,
+                            );
+                            await ref.read(komicoManagerProvider.notifier).completeAuthWithSnapshot(
+                                  provider: AuthProviderType.github,
+                                  snapshot: snapshot,
+                                  isExistingLogin: !_isSignUpMode,
+                                );
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                          } on CloudAccountExistsException catch (e) {
+                            if (mounted) {
+                              setState(() {
+                                _isSignUpMode = false;
+                                _errorMessage = e.toString();
+                              });
+                            }
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setSheetState(() {
+                                sheetError = e.toString();
+                                sheetBusy = false;
+                              });
+                            }
+                          }
+                        },
+                  child: sheetBusy
+                      ? const SizedBox(
+                          height: 18,
+                          width: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Connect GitHub Vault'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    tokenController.dispose();
   }
 
   Future<void> _handleGuest() async {

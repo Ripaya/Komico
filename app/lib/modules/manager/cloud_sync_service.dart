@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -284,7 +285,10 @@ class KomicoAuthAndSyncService {
     required this.buildConfig,
     FlutterSecureStorage? secureStorage,
     Dio? dio,
-  })  : _secureStorage = secureStorage ?? const FlutterSecureStorage(),
+  })  : _secureStorage = secureStorage ??
+            const FlutterSecureStorage(
+              aOptions: AndroidOptions(encryptedSharedPreferences: true),
+            ),
         _dio = dio ?? Dio(BaseOptions(connectTimeout: const Duration(seconds: 15)));
 
   final KomicoBuildConfig buildConfig;
@@ -294,6 +298,7 @@ class KomicoAuthAndSyncService {
 
   static const _keyProvider = 'komico_auth_provider';
   static const _keyGithubToken = 'komico_github_token';
+  static const _keyGoogleToken = 'komico_google_token';
   static const _keySessionToken = 'komico_service_session';
 
   final GoogleSignIn _googleSignIn = GoogleSignIn(
@@ -311,6 +316,12 @@ class KomicoAuthAndSyncService {
   Future<CloudVaultAdapter?> getActiveAdapter() async {
     final provider = await loadSavedProvider();
     if (provider == AuthProviderType.google) {
+      final oauthToken = await _secureStorage.read(key: _keyGoogleToken);
+      if (oauthToken != null && oauthToken.isNotEmpty) {
+        return GoogleDriveVaultAdapter(
+          authHeaders: {'Authorization': 'Bearer $oauthToken'},
+        );
+      }
       final account = _googleSignIn.currentUser ?? await _googleSignIn.signInSilently();
       if (account == null) return null;
       final headers = await account.authHeaders;
@@ -325,20 +336,115 @@ class KomicoAuthAndSyncService {
   }
 
   Future<CloudVaultSnapshot> signInWithGoogle({required bool isSignUp}) async {
-    final account = await _googleSignIn.signIn();
-    if (account == null) {
+    if (buildConfig.googleClientId.isNotEmpty) {
+      return _signInWithGooglePkce(isSignUp: isSignUp);
+    }
+
+    try {
+      final account = await _googleSignIn.signIn();
+      if (account == null) {
+        throw StateError('Google sign-in was cancelled.');
+      }
+      final headers = await account.authHeaders;
+      final adapter = GoogleDriveVaultAdapter(authHeaders: headers);
+
+      final alreadyExists = await adapter.vaultExists();
+      if (isSignUp && alreadyExists) {
+        await _googleSignIn.signOut();
+        throw const CloudAccountExistsException('Google Drive');
+      }
+
+      await _secureStorage.write(key: _keyProvider, value: AuthProviderType.google.name);
+      if (alreadyExists) {
+        return await adapter.pullVault();
+      }
+      return const CloudVaultSnapshot();
+    } on PlatformException catch (e) {
+      final details = '${e.code} ${e.message ?? ''}';
+      if (details.contains('10') || details.contains('sign_in_failed')) {
+        throw StateError(
+          'Google Sign-In requires an Android OAuth client registered for this build\'s package ID and SHA-1 fingerprint (ApiException: 10). '
+          'Use GitHub Token Sign-In or Guest Mode for now.',
+        );
+      }
+      throw StateError('Google sign-in failed: ${e.message ?? e.code}');
+    }
+  }
+
+  Future<CloudVaultSnapshot> _signInWithGooglePkce({required bool isSignUp}) async {
+    const redirectUrl = 'ripe.komico://oauth-callback';
+    const serviceConfig = AuthorizationServiceConfiguration(
+      authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+      tokenEndpoint: 'https://oauth2.googleapis.com/token',
+    );
+
+    final tokenResponse = await _appAuth.authorizeAndExchangeCode(
+      AuthorizationTokenRequest(
+        buildConfig.googleClientId,
+        redirectUrl,
+        serviceConfiguration: serviceConfig,
+        scopes: const ['openid', 'email', drive.DriveApi.driveFileScope],
+      ),
+    );
+
+    final accessToken = tokenResponse.accessToken;
+    if (accessToken == null || accessToken.isEmpty) {
       throw StateError('Google sign-in was cancelled.');
     }
-    final headers = await account.authHeaders;
-    final adapter = GoogleDriveVaultAdapter(authHeaders: headers);
 
+    final adapter = GoogleDriveVaultAdapter(
+      authHeaders: {'Authorization': 'Bearer $accessToken'},
+    );
     final alreadyExists = await adapter.vaultExists();
     if (isSignUp && alreadyExists) {
-      await _googleSignIn.signOut();
       throw const CloudAccountExistsException('Google Drive');
     }
 
     await _secureStorage.write(key: _keyProvider, value: AuthProviderType.google.name);
+    await _secureStorage.write(key: _keyGoogleToken, value: accessToken);
+    if (alreadyExists) {
+      return adapter.pullVault();
+    }
+    return const CloudVaultSnapshot();
+  }
+
+  /// Connects GitHub Cloud Sync using a Personal Access Token (`gist`, `read:user`)
+  /// stored encrypted in Android Keystore via FlutterSecureStorage.
+  Future<CloudVaultSnapshot> signInWithGitHubToken(
+    String rawToken, {
+    required bool isSignUp,
+  }) async {
+    final token = rawToken.trim();
+    if (token.isEmpty) {
+      throw StateError('Please paste a valid GitHub Personal Access Token.');
+    }
+
+    try {
+      await _dio.get<Map<String, dynamic>>(
+        'https://api.github.com/user',
+        options: Options(
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/vnd.github+json',
+          },
+        ),
+      );
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) {
+        throw StateError('Invalid or expired GitHub token. Ensure it has the "gist" scope.');
+      }
+      throw StateError('Could not verify GitHub token: ${e.message ?? 'network error'}');
+    }
+
+    final adapter = GitHubGistVaultAdapter(accessToken: token, dio: _dio);
+    final alreadyExists = await adapter.vaultExists();
+    if (isSignUp && alreadyExists) {
+      throw const CloudAccountExistsException('GitHub');
+    }
+
+    await _secureStorage.write(key: _keyProvider, value: AuthProviderType.github.name);
+    await _secureStorage.write(key: _keyGithubToken, value: token);
+
     if (alreadyExists) {
       return adapter.pullVault();
     }
@@ -415,6 +521,7 @@ class KomicoAuthAndSyncService {
     }
     await _secureStorage.delete(key: _keyProvider);
     await _secureStorage.delete(key: _keyGithubToken);
+    await _secureStorage.delete(key: _keyGoogleToken);
     await _secureStorage.delete(key: _keySessionToken);
   }
 

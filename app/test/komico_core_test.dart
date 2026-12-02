@@ -3,6 +3,7 @@ import 'package:komico/modules/fetcher/clips_fetcher.dart';
 import 'package:komico/modules/manager/cloud_sync_service.dart';
 import 'package:komico/modules/manager/deduplicator.dart';
 import 'package:komico/modules/manager/models.dart';
+import 'package:komico/modules/manager/passkey_service.dart';
 
 void main() {
   group('SeriesDeduplicator', () {
@@ -101,6 +102,23 @@ void main() {
 
       final merged = KomicoAuthAndSyncService.mergeLibraries(localLib, remoteLib);
       expect(merged.entries.single.shelf, 'Completed');
+    });
+  });
+
+  group('Android-encrypted local Access Password', () {
+    test('generates local kmc- access password and enc_ credential ID without external passkey calls', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final service = PasskeyAndRegistryService(
+        buildConfig: KomicoBuildConfig.fromEnvironment(),
+      );
+      final result = await service.createAndRegisterPasskey(
+        username: 'komico_reader',
+        nickname: 'Reader',
+      );
+      expect(result.credentialId, startsWith('enc_'));
+      expect(result.accessPassword, isNotNull);
+      expect(result.accessPassword!, startsWith('kmc-'));
+      expect(result.accessPassword!.split('-').length, 6);
     });
   });
 }

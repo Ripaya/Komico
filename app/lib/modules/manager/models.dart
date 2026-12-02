@@ -12,6 +12,7 @@ class KomicoBuildConfig {
     required this.versionCode,
     required this.serviceBaseUrl,
     required this.githubClientId,
+    this.googleClientId = '',
     required this.sentryDsn,
   });
 
@@ -21,6 +22,7 @@ class KomicoBuildConfig {
   final int versionCode;
   final String serviceBaseUrl;
   final String githubClientId;
+  final String googleClientId;
   final String sentryDsn;
 
   bool get isDeveloperEnabled => flavor == BuildFlavor.beta || flavor == BuildFlavor.debug;
@@ -35,6 +37,7 @@ class KomicoBuildConfig {
       defaultValue: 'https://api.komico.app',
     );
     const githubClientId = String.fromEnvironment('KOMICO_GITHUB_CLIENT_ID', defaultValue: '');
+    const googleClientId = String.fromEnvironment('KOMICO_GOOGLE_CLIENT_ID', defaultValue: '');
     const sentryDsn = String.fromEnvironment('KOMICO_SENTRY_DSN', defaultValue: '');
 
     final flavor = switch (rawFlavor.toLowerCase()) {
@@ -56,6 +59,7 @@ class KomicoBuildConfig {
       versionCode: versionCode,
       serviceBaseUrl: serviceBaseUrl,
       githubClientId: githubClientId,
+      googleClientId: googleClientId,
       sentryDsn: sentryDsn,
     );
   }

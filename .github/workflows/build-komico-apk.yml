@@ -124,6 +124,7 @@ jobs:
             "--dart-define=KOMICO_VERSION_CODE=${{ steps.ver.outputs.versionCode }}"
             "--dart-define=KOMICO_SERVICE_URL=${{ vars.KOMICO_SERVICE_URL || 'https://api.komico.app' }}"
             "--dart-define=KOMICO_GITHUB_CLIENT_ID=${{ vars.KOMICO_GITHUB_CLIENT_ID || '' }}"
+            "--dart-define=KOMICO_GOOGLE_CLIENT_ID=${{ vars.KOMICO_GOOGLE_CLIENT_ID || '' }}"
             "--dart-define=KOMICO_SENTRY_DSN=${{ vars.KOMICO_SENTRY_DSN || '' }}"
           )
 

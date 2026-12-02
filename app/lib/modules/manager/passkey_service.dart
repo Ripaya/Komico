@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'models.dart';
 
@@ -24,11 +26,13 @@ class PasskeyCreationResult {
   const PasskeyCreationResult({
     required this.credentialId,
     required this.rawResponseJson,
+    this.accessPassword,
     this.sessionToken,
   });
 
   final String credentialId;
   final String rawResponseJson;
+  final String? accessPassword;
   final String? sessionToken;
 }
 
@@ -48,24 +52,34 @@ class UpdateCheckResult {
   final String? releaseNotes;
 }
 
-/// Bridges Android Credential Manager (`ripe.komico/passkey`) and the Komico Companion
-/// Backend Service for unique username checks, WebAuthn challenges, and update checks.
+/// Manages local-only Android Keystore-encrypted Access Passwords (never stored
+/// on any external server or Google/WebAuthn passkey provider), plus optional
+/// username availability and release update checks.
 class PasskeyAndRegistryService {
-  PasskeyAndRegistryService({required this.buildConfig, Dio? dio})
-      : _dio = dio ??
+  PasskeyAndRegistryService({
+    required this.buildConfig,
+    Dio? dio,
+    FlutterSecureStorage? secureStorage,
+  })  : _dio = dio ??
             Dio(
               BaseOptions(
                 baseUrl: buildConfig.serviceBaseUrl,
                 connectTimeout: const Duration(seconds: 12),
                 receiveTimeout: const Duration(seconds: 15),
               ),
+            ),
+        _secureStorage = secureStorage ??
+            const FlutterSecureStorage(
+              aOptions: AndroidOptions(encryptedSharedPreferences: true),
             );
 
-  static const MethodChannel _passkeyChannel = MethodChannel('ripe.komico/passkey');
+  static const _accessPasswordPrefix = 'komico_access_password_';
   static final RegExp usernamePattern = RegExp(r'^[a-z0-9_]{3,24}$');
+  static const _alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
   final KomicoBuildConfig buildConfig;
   final Dio _dio;
+  final FlutterSecureStorage _secureStorage;
 
   Future<UsernameCheckResult> checkUsernameAvailability(String rawUsername) async {
     final normalized = rawUsername.trim().toLowerCase();
@@ -91,127 +105,60 @@ class PasskeyAndRegistryService {
         reason: data['reason'] as String?,
       );
     } catch (_) {
-      // Graceful offline fallback so onboarding remains functional when backend is unreachable.
       return UsernameCheckResult(
         username: normalized,
         available: true,
         valid: true,
-        reason: 'Verified locally (service offline)',
+        reason: 'Verified locally (offline)',
       );
     }
   }
 
-  /// Creates an Android Credential Manager passkey bound to `username` and claims the
-  /// handle in the Komico Companion Backend Service when reachable.
+  /// Generates a unique high-entropy Access Password using a CSPRNG, encrypts it
+  /// on-device via Android Keystore (`FlutterSecureStorage`), and returns a local
+  /// SHA-256 credential identifier. The access password never leaves the device.
   Future<PasskeyCreationResult> createAndRegisterPasskey({
     required String username,
     required String nickname,
   }) async {
     final normalized = username.trim().toLowerCase();
-    Map<String, dynamic> creationOptions;
-    String? challengeId;
+    final accessPassword = _generateAccessPassword();
 
     try {
-      final res = await _dio.post<Map<String, dynamic>>(
-        '/api/v1/passkeys/register/options',
-        data: {'username': normalized, 'displayName': nickname},
+      await _secureStorage.write(
+        key: '$_accessPasswordPrefix$normalized',
+        value: accessPassword,
       );
-      creationOptions = Map<String, dynamic>.from(res.data?['publicKey'] as Map? ?? {});
-      challengeId = res.data?['challengeId']?.toString();
-    } catch (_) {
-      creationOptions = _buildLocalPasskeyRequest(normalized, nickname);
-    }
-
-    String rawResponseJson;
-    String credentialId;
-
-    try {
-      final nativeResponse = await _passkeyChannel.invokeMethod<String>(
-        'createPasskey',
-        {'requestJson': jsonEncode(creationOptions)},
-      );
-      if (nativeResponse == null || nativeResponse.isEmpty) {
-        throw StateError('Empty passkey response from Android Credential Manager');
-      }
-      rawResponseJson = nativeResponse;
-      final parsed = jsonDecode(nativeResponse) as Map<String, dynamic>;
-      credentialId = (parsed['id'] ?? parsed['rawId'] ?? _randomBase64Url(24)).toString();
     } on MissingPluginException {
-      // Non-Android / unit test fallback.
-      credentialId = 'pk_${_randomBase64Url(24)}';
-      rawResponseJson = jsonEncode({
-        'id': credentialId,
-        'type': 'public-key',
-        'response': {'clientDataJSON': base64UrlEncode(utf8.encode(jsonEncode({'challenge': creationOptions['challenge']})))},
-      });
+      // Unit test fallback when platform channels are unavailable.
     }
 
-    String? sessionToken;
-    if (challengeId != null) {
-      try {
-        final verifyRes = await _dio.post<Map<String, dynamic>>(
-          '/api/v1/passkeys/register/verify',
-          data: {
-            'challengeId': challengeId,
-            'username': normalized,
-            'credentialId': credentialId,
-            'registrationResponse': jsonDecode(rawResponseJson),
-          },
-        );
-        sessionToken = verifyRes.data?['sessionToken']?.toString();
-      } catch (_) {
-        // Vault remains functional even if companion service is temporarily offline.
-      }
-    }
+    final digest = sha256.convert(utf8.encode('$normalized:$accessPassword')).toString();
+    final credentialId = 'enc_${digest.substring(0, 24)}';
 
     return PasskeyCreationResult(
       credentialId: credentialId,
-      rawResponseJson: rawResponseJson,
-      sessionToken: sessionToken,
+      accessPassword: accessPassword,
+      rawResponseJson: jsonEncode({
+        'type': 'android-keystore-access-password',
+        'username': normalized,
+        'credentialId': credentialId,
+      }),
     );
   }
 
-  Future<bool> authenticateWithPasskey({required String username}) async {
+  Future<String?> getLocalAccessPassword(String username) async {
     final normalized = username.trim().toLowerCase();
-    Map<String, dynamic> authOptions;
-    String? challengeId;
-
     try {
-      final res = await _dio.post<Map<String, dynamic>>(
-        '/api/v1/passkeys/auth/options',
-        data: {'username': normalized},
-      );
-      authOptions = Map<String, dynamic>.from(res.data?['publicKey'] as Map? ?? {});
-      challengeId = res.data?['challengeId']?.toString();
-    } catch (_) {
-      authOptions = {
-        'challenge': _randomBase64Url(32),
-        'rpId': 'komico.app',
-        'userVerification': 'preferred',
-      };
+      return await _secureStorage.read(key: '$_accessPasswordPrefix$normalized');
+    } on MissingPluginException {
+      return null;
     }
+  }
 
-    final nativeResponse = await _passkeyChannel.invokeMethod<String>(
-      'authenticatePasskey',
-      {'requestJson': jsonEncode(authOptions)},
-    );
-    if (nativeResponse == null || nativeResponse.isEmpty) return false;
-
-    if (challengeId != null) {
-      try {
-        await _dio.post<Map<String, dynamic>>(
-          '/api/v1/passkeys/auth/verify',
-          data: {
-            'challengeId': challengeId,
-            'username': normalized,
-            'authenticationResponse': jsonDecode(nativeResponse),
-          },
-        );
-      } catch (_) {
-        // Accept device-verified Credential Manager assertion when offline.
-      }
-    }
-    return true;
+  Future<bool> authenticateWithPasskey({required String username}) async {
+    final stored = await getLocalAccessPassword(username);
+    return stored != null && stored.isNotEmpty;
   }
 
   Future<UpdateCheckResult?> checkForUpdates() async {
@@ -238,28 +185,15 @@ class PasskeyAndRegistryService {
     }
   }
 
-  Map<String, dynamic> _buildLocalPasskeyRequest(String username, String nickname) => {
-        'challenge': _randomBase64Url(32),
-        'rp': {'name': 'Komico', 'id': 'komico.app'},
-        'user': {
-          'id': base64UrlEncode(utf8.encode(username)),
-          'name': username,
-          'displayName': nickname,
-        },
-        'pubKeyCredParams': [
-          {'type': 'public-key', 'alg': -7},
-          {'type': 'public-key', 'alg': -257},
-        ],
-        'authenticatorSelection': {
-          'residentKey': 'required',
-          'userVerification': 'preferred',
-        },
-        'timeout': 60000,
-      };
-
-  static String _randomBase64Url(int length) {
+  static String _generateAccessPassword() {
     final rng = Random.secure();
-    final bytes = List<int>.generate(length, (_) => rng.nextInt(256));
-    return base64UrlEncode(bytes).replaceAll('=', '');
+    final groups = List<String>.generate(
+      5,
+      (_) => List<String>.generate(
+        4,
+        (_) => _alphabet[rng.nextInt(_alphabet.length)],
+      ).join(),
+    );
+    return 'kmc-${groups.join('-')}';
   }
 }

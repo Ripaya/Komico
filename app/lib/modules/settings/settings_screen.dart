@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -209,15 +210,58 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             onPressed: () async {
                               final username = appState.profile?.username ?? 'reader';
                               try {
-                                final ok = await ref
-                                    .read(passkeyRegistryProvider)
-                                    .authenticateWithPasskey(username: username);
-                                _showSnack(ok ? 'Passkey verified on this device.' : 'Passkey verification cancelled.');
+                                final service = ref.read(passkeyRegistryProvider);
+                                var password = await service.getLocalAccessPassword(username);
+                                if (password == null || password.isEmpty) {
+                                  final created = await service.createAndRegisterPasskey(
+                                    username: username,
+                                    nickname: appState.profile?.nickname ?? username,
+                                  );
+                                  password = created.accessPassword;
+                                }
+                                if (!context.mounted) return;
+                                await showDialog<void>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    title: const Text('Encrypted Access Password'),
+                                    content: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Text(
+                                          'Stored locally with Android Keystore encryption. Never uploaded to any server.',
+                                        ),
+                                        const SizedBox(height: 12),
+                                        SelectableText(
+                                          password ?? 'Unavailable',
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    actions: [
+                                      if (password != null)
+                                        TextButton(
+                                          onPressed: () {
+                                            Clipboard.setData(ClipboardData(text: password!));
+                                            _showSnack('Access password copied.');
+                                          },
+                                          child: const Text('Copy'),
+                                        ),
+                                      ElevatedButton(
+                                        onPressed: () => Navigator.of(ctx).pop(),
+                                        child: const Text('Close'),
+                                      ),
+                                    ],
+                                  ),
+                                );
                               } catch (e) {
-                                _showSnack('Passkey check: $e');
+                                _showSnack('Access password error: $e');
                               }
                             },
-                            child: const Text('Passkey'),
+                            child: const Text('Access Key'),
                           ),
                         ],
                       ),
