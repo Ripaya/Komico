@@ -1,0 +1,38 @@
+name: Komico Service & Versioning CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'service/**'
+      - 'scripts/version.mjs'
+      - 'app/assets/config/clips_channels.json'
+      - '.github/workflows/komico-service-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'service/**'
+      - 'scripts/version.mjs'
+      - 'app/assets/config/clips_channels.json'
+
+jobs:
+  test-and-package:
+    name: Test Companion Service & Versioning Logic
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run service & versioning automated tests
+        working-directory: service
+        run: npm test
+
+      - name: Verify production Docker image build
+        run: docker build -f service/Dockerfile -t komico-service:ci .

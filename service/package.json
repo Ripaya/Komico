@@ -1,0 +1,14 @@
+{
+  "name": "komico-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Komico (ripe.komico) companion backend service for unique username registry, WebAuthn passkey challenges, GitHub OAuth code exchange, read-only metadata/clips caching, and release channel update checks.",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

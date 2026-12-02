@@ -1,10 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Flat monochrome layer for Android 13+ Material You themed icons -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M31,26 L44,26 L44,82 L31,82 Z M48,50 L74,26 L80,32 L57,53 Z M48,55 L57,55 L79,82 L64,82 Z M75,23 a3,3 0 1,0 0,6 a3,3 0 1,0 0,-6" />
+    <group
+        android:pivotX="60"
+        android:pivotY="63"
+        android:rotation="-14">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M43,39 L77,39 C82.5,39 87,43.5 87,49 L87,77 C87,82.5 82.5,87 77,87 L43,87 C37.5,87 33,82.5 33,77 L33,49 C33,43.5 37.5,39 43,39 Z M49,50 L49,76 L55.5,76 L55.5,67.5 L57.7,65.2 L66.5,76 L74.6,76 L62.5,61.9 L73.8,50 L65.8,50 L55.5,61.2 L55.5,50 Z" />
+    </group>
 </vector>

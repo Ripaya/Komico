@@ -1,23 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Komara geometric "K" formed from three interlocking comic panel frames with diagonal page-turn cut -->
-    <!-- Vertical spine panel -->
+
+    <!-- Soft shadow under open peach-orange book in top-left -->
     <path
-        android:fillColor="#ECEAF0"
-        android:pathData="M31,26 L44,26 L44,82 L31,82 Z" />
-    <!-- Upper-right angled panel frame (Vermilion editorial stamp) -->
+        android:fillColor="#18603B1D"
+        android:pathData="M0,0 L56,0 C55,20 45,38 28,48 L0,56 Z" />
+
+    <!-- Open peach-orange book cover (#F8B37F) peeking from top-left -->
     <path
-        android:fillColor="#D9483B"
-        android:pathData="M48,50 L74,26 L80,32 L57,53 Z" />
-    <!-- Lower-right diagonal page-turn panel -->
+        android:fillColor="#F8B37F"
+        android:pathData="M0,0 L52,0 C51,18 42,35 26,44 L0,52 Z" />
+
+    <!-- Thick layered cream book pages -->
     <path
-        android:fillColor="#ECEAF0"
-        android:pathData="M48,55 L57,55 L79,82 L64,82 Z" />
-    <!-- Constellation node dots -->
+        android:fillColor="#FFF8EE"
+        android:pathData="M0,0 L46,0 C45,15 37,30 22,38 L0,45 Z" />
     <path
-        android:fillColor="#E09F3E"
-        android:pathData="M75,23 a3,3 0 1,0 0,6 a3,3 0 1,0 0,-6" />
+        android:fillColor="#F3E1C8"
+        android:pathData="M0,36 L20,31 C33,24 41,12 42,0 L46,0 C45,15 37,30 22,38 L0,45 Z" />
+    <path
+        android:fillColor="#E9CEAC"
+        android:pathData="M0,41 L21,35 C35,27 43,14 44,0 L46,0 C45,15 37,30 22,38 L0,45 Z" />
+
+    <!-- Thin blue string loop connecting book corner to hanging royal blue tag -->
+    <path
+        android:strokeColor="#3869F4"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M31,32 C35,38 39,43 44,47" />
+
+    <!-- Soft ambient drop shadow beneath the tilted royal blue tag -->
+    <group
+        android:pivotX="60"
+        android:pivotY="63"
+        android:rotation="-14"
+        android:translateX="2"
+        android:translateY="3">
+        <path
+            android:fillColor="#2219337A"
+            android:pathData="M43,39 L77,39 C82.5,39 87,43.5 87,49 L87,77 C87,82.5 82.5,87 77,87 L43,87 C37.5,87 33,82.5 33,77 L33,49 C33,43.5 37.5,39 43,39 Z" />
+    </group>
+
+    <!-- Prominent tilted rounded royal blue tag (#3869F4) with soft highlight and bold cream 'K' -->
+    <group
+        android:pivotX="60"
+        android:pivotY="63"
+        android:rotation="-14">
+        <!-- Main tag body -->
+        <path
+            android:fillColor="#3869F4"
+            android:pathData="M43,39 L77,39 C82.5,39 87,43.5 87,49 L87,77 C87,82.5 82.5,87 77,87 L43,87 C37.5,87 33,82.5 33,77 L33,49 C33,43.5 37.5,39 43,39 Z" />
+
+        <!-- Soft 3D top-left lighting sheen -->
+        <path
+            android:fillColor="#24FFFFFF"
+            android:pathData="M43,39 L77,39 C82.5,39 87,43.5 87,49 L87,56 C70,51 50,51 33,57 L33,49 C33,43.5 37.5,39 43,39 Z" />
+
+        <!-- Tag string eyelet hole -->
+        <path
+            android:fillColor="#FFF2DF"
+            android:pathData="M41.5,47.5 m-3.2,0 a3.2,3.2 0 1,0 6.4,0 a3.2,3.2 0 1,0 -6.4,0" />
+
+        <!-- Bold cream sans-serif capital 'K' -->
+        <path
+            android:fillColor="#FFF2DF"
+            android:pathData="M49,50 L55.5,50 L55.5,61.2 L65.8,50 L73.8,50 L62.5,61.9 L74.6,76 L66.5,76 L57.7,65.2 L55.5,67.5 L55.5,76 L49,76 Z" />
+    </group>
 </vector>

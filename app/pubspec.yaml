@@ -1,7 +1,7 @@
-name: komara
-description: "Komara (ripe.komara) — Offline-first sequential art reader, cross-medium library organizer, and sovereign community tracker."
+name: komico
+description: "Komico (ripe.komico) — Spacious glassmorphic reader for Manga, Manhwa, Manhua, Webtoons, and Comics with zero-backend cloud sync."
 publish_to: 'none'
-version: 0.1.0+1
+version: 1.0.0+10000
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -10,45 +10,49 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # State & Routing
+  # State Management
   flutter_riverpod: ^2.6.1
-  go_router: ^14.8.1
 
-  # Design & Media
-  dynamic_color: ^1.7.0
-  google_fonts: ^6.2.1
-  cached_network_image: ^3.4.1
-
-  # Storage, Local Vault & Backup
+  # Local Database (Drift SQLite)
   drift: ^2.24.0
   sqlite3_flutter_libs: ^0.5.29
   sqlite3: ^2.7.5
   path_provider: ^2.1.5
   path: ^1.9.1
+
+  # Secure Storage & Auth & Cloud Sync
   flutter_secure_storage: ^9.2.4
+  google_sign_in: ^6.2.2
+  googleapis: ^13.2.0
+  flutter_appauth: ^8.0.3
+  http: ^1.3.0
+
+  # Networking & WebView (Cloudflare bypass + shared cookies)
+  dio: ^5.8.0+1
+  cookie_jar: ^4.0.8
+  dio_cookie_manager: ^3.2.0
+  flutter_inappwebview: ^6.1.5
+
+  # Video (Clips [Alpha])
+  youtube_explode_dart: ^2.3.10
+  media_kit: ^1.1.11
+  media_kit_video: ^1.2.5
+  media_kit_libs_video: ^1.0.5
+
+  # Mangayomi Extension Runtimes
+  dart_eval: ^0.7.10
+  flutter_qjs: ^0.3.7
+
+  # Local Archives, RSS XML, Files, Permissions, Telemetry
   archive: ^4.0.9
   xml: ^6.5.0
-  protobuf: ^3.1.0
   file_picker: ^8.1.7
-
-  # Network, WebView & Background Downloads
-  dio: ^5.8.0+1
-  flutter_inappwebview: ^6.1.5
-  url_launcher: ^6.3.1
-  workmanager: ^0.10.0
-  intl: ^0.20.2
-
-  # Security, Biometrics & Native Cryptography
-  cryptography: ^2.7.0
+  image_picker: ^1.1.2
+  permission_handler: ^11.4.0
+  cached_network_image: ^3.4.1
   crypto: ^3.0.7
-  local_auth: ^2.3.0
-
-  # Opt-In Extension Runtime Bridge (strictly initialized only when user opts in)
-  get: ^4.7.3
-  anymex_extension_runtime_bridge:
-    git:
-      url: https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge.git
-      ref: main
+  intl: ^0.20.2
+  sentry_flutter: ^8.12.0
 
 dev_dependencies:
   flutter_test:
@@ -57,3 +61,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/icon/
+    - assets/config/clips_channels.json
+  shaders:
+    - shaders/komico_upscale.frag

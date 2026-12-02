@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "channels": [
+    {
+      "name": "WEBTOON",
+      "handle": "@webtoonofficial",
+      "channelId": "UCJ5v_MCY6GNUBTO8-D3XoAg",
+      "formats": ["webtoon", "manhwa"]
+    },
+    {
+      "name": "Tapas",
+      "handle": "@tapas_app",
+      "channelId": "UCd1fG6aG3wM2L9f4X7k9Y1A",
+      "formats": ["webtoon", "manhwa"]
+    },
+    {
+      "name": "Tappytoon",
+      "handle": "@Tappytoon",
+      "channelId": "UC0gS0H4T8a6P2M7V5v2K9Nw",
+      "formats": ["webtoon", "manhwa"]
+    },
+    {
+      "name": "Manta Comics",
+      "handle": "@MantaComics",
+      "channelId": "UC2qQ7F9bE5hP8xR4N1j3L2w",
+      "formats": ["webtoon", "manhwa"]
+    },
+    {
+      "name": "KakaoPage",
+      "handle": "@kakaopage",
+      "channelId": "UC5c9v1X7sG3kP4N8w2L6Q9A",
+      "formats": ["webtoon", "manhwa", "manhua"]
+    },
+    {
+      "name": "VIZ Media",
+      "handle": "@vizmedia",
+      "channelId": "UC7G5L6P0Q2X8n9mK4vR2p8Q",
+      "formats": ["manga"]
+    },
+    {
+      "name": "Jump Channel",
+      "handle": "@JumpChannel",
+      "channelId": "UC47AYUs8AVU1QsT5LhpXwhA",
+      "formats": ["manga"]
+    },
+    {
+      "name": "Kodansha",
+      "handle": "@kodansha",
+      "channelId": "UCmM2Q6rK1N4V7sX9pL3W8Hw",
+      "formats": ["manga"]
+    },
+    {
+      "name": "Yen Press",
+      "handle": "@YenPress",
+      "channelId": "UCn9kF4V2X6pQ8wL3mR7J5Sg",
+      "formats": ["manga", "manhwa"]
+    },
+    {
+      "name": "Seven Seas",
+      "handle": "@SevenSeasEntertainment",
+      "channelId": "UCp3vK8N1W6rX2L9mQ4F7Y2A",
+      "formats": ["manga", "manhua"]
+    },
+    {
+      "name": "Marvel",
+      "handle": "@Marvel",
+      "channelId": "UCvC4D8onUfXzvjTOM-dBfEA",
+      "formats": ["comic"]
+    },
+    {
+      "name": "DC",
+      "handle": "@dcofficial",
+      "channelId": "UCiifkYAs_bq1pt_zbNAzYGg",
+      "formats": ["comic"]
+    },
+    {
+      "name": "Image Comics",
+      "handle": "@ImageComics",
+      "channelId": "UCq2X7V4K9pN1wR6mL8S3H5g",
+      "formats": ["comic"]
+    },
+    {
+      "name": "Dark Horse Comics",
+      "handle": "@DarkHorseComics",
+      "channelId": "UC1V8L3pN6K9xR4mQ2F7W5Jg",
+      "formats": ["comic"]
+    }
+  ]
+}

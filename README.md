@@ -1,36 +1,35 @@
-# Komara (`ripe.komara`)
+# Komico (`ripe.komico`)
 
-**Komara** (*Koma* = comic panel + *-ara* = constellation) is an offline-first, open-source sequential art reader, cross-medium library organizer, and sovereign community tracker for Manga, Manhwa, Webtoons, and Western Comics.
+**Komico** is a spacious, glassmorphic Flutter reader for Manga, Manhwa, Manhua, Webtoons, and Comics with zero-backend personal cloud sync (Google Drive / GitHub Secret Gists), deterministic multi-tier extension execution (Mihon Android APK bridge, Mangayomi Dart/JS runners, Local Archives), GPU shader upscaling, and vertical publisher Clips `[Alpha]`.
 
 ## Repository Structure
-- `app/` — Flutter / Dart client (Impeller engine, Material 3 Expressive *"Editorial Ink"* design system), Drift SQLite + FTS5 local database, GoRouter 4-tab navigation (`Home`, `Shelf`, `Browse`, `Settings`), Dual-Engine Reader, Offline Download Queue, Local CBZ/CBR/ZIP/EPUB/PDF Vault, Legal Account WebView Sources, Multi-Tracker Connectors, Universal Importers/Exporters, and strictly opt-in [`AnymeXExtensionRuntimeBridge`](https://github.com/RyanYuuki/AnymeXExtensionRuntimeBridge) integration.
-- `edge-python/` — Pure Python Cloudflare Worker (GA) + Cloudflare D1 with composite B-tree cursor pagination (`LIMIT <= 25`, zero `OFFSET`), Cloudflare Edge caching (`60–300s`), native Ed25519 signature verification, GitHub Gist sovereign vault verification, and daily open-source D1 snapshot exports.
-- `docs/` — Architecture blueprint and project documentation.
+- `app/` — Flutter + Kotlin Android client (`ripe.komico`) with strict 5-module isolation (`reader`, `browser`, `fetcher`, `manager`, `settings`), Drift SQLite database, GPU Contrast-Adaptive Sharpening shader (`shaders/komico_upscale.frag`), Android Credential Manager Passkeys, and Kotlin `PathClassLoader` Mihon bridge (`ripe.komico/mihon_bridge`).
+- `service/` — Zero-dependency Node.js 22 Companion Backend Service (`node:http` + `node:sqlite`) providing unique username reservation, single-use WebAuthn passkey challenge verification, server-side GitHub OAuth code exchange (keeping `GITHUB_CLIENT_SECRET` off client APKs), read-only AniList metadata fallback caching, allowlisted YouTube Atom RSS Clips aggregation, and channel-aware release update checks.
+- `scripts/version.mjs` — Refined semantic versioning engine computing monotonic Android `versionCode` values and syncing `app/pubspec.yaml` and `service/package.json`.
+- `.github/workflows/` — Refined CI/CD workflows for PR validation, rolling Alpha releases, versioned Beta/Stable releases, companion service tests, and automated semantic version bumps.
 
-## Release Channels & Signing
-Komara ships three distinct release channels to isolate unstable development builds from user-facing releases:
+## Release Channels & Signing Isolation
 
-| Channel | Release Cadence | Package ID (`github` / `playstore`) | Signing Key | GitHub Release Behavior |
-| :--- | :--- | :--- | :--- | :--- |
-| **Alpha** | Rolling (every `main` push) | `ripe.komara.a_dev` / `ripe.komara.clean.a_dev` | Dedicated Alpha keystore | Single rolling `alpha` prerelease (updates in place) |
-| **Beta** | Per version (`v*-beta*` tags) | `ripe.komara` / `ripe.komara.clean` | Shared Release keystore | Versioned prerelease per tag |
-| **Stable** | Per version (`v*` tags) | `ripe.komara` / `ripe.komara.clean` | Shared Release keystore | Versioned release, pinned as **Latest** |
+| Channel | Trigger | Package ID | Build Flavor | Signing Key | GitHub Release Behavior |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Alpha** | Every push to `main` | `ripe.komico.a_dev` | `debug` (Dev panel unlocked) | Dedicated Alpha keystore | Rolling `alpha` prerelease updated in place |
+| **Beta** | `v*-beta*` tags | `ripe.komico` | `beta` (Dev panel unlocked) | Shared Release keystore | Versioned prerelease per tag |
+| **Stable** | `vX.Y.Z` tags | `ripe.komico` | `release` (Dev panel hidden) | Shared Release keystore | Versioned release pinned as **Latest** |
 
-> **Why `.a_dev`?** Android `applicationId` segments do not permit hyphens (`-`), so `.a_dev` is used alongside a separate Alpha signing key to guarantee Alpha builds can never cross-update with Beta or Stable.
-
-## Legal Safe Harbor
-Komara never hosts, bundles, or redistributes copyrighted chapters or third-party extension repositories. It ships with zero pre-installed repos; optional extension support is disabled by default (`github` flavor) and omitted at compile time in the `playstore` (`ripe.komara.clean`) flavor.
+> Monotonic `versionCode` formula: `major * 10_000_000 + minor * 100_000 + patch * 1_000 + stageOffset` (`alpha`: `1..499`, `beta`: `501..998`, `stable`: `999`), guaranteeing seamless upgrades from Beta to Stable while keeping Alpha isolated on `.a_dev`.
 
 ## Local Verification
 ```bash
-# Edge Python Worker unit & EXPLAIN QUERY PLAN tests
-python3 -m unittest discover -s edge-python/tests -v
+# Companion Backend Service & Versioning Tests (Node 22+)
+cd service && npm test
 
-# Flutter analysis, unit/widget tests, and Android APKs
+# Resolve current build metadata
+node scripts/version.mjs resolve --ref refs/heads/main --run-number 12
+
+# Flutter analysis, unit tests, and Android build
 cd app
 flutter pub get
 flutter analyze
 flutter test
-flutter build apk --debug --flavor github --dart-define=KOMARA_ALLOW_EXTENSIONS=true --dart-define=KOMARA_CHANNEL=alpha
-flutter build apk --debug --flavor playstore --dart-define=KOMARA_ALLOW_EXTENSIONS=false --dart-define=KOMARA_CHANNEL=alpha
+flutter build apk --release --dart-define=KOMICO_CHANNEL=stable --dart-define=KOMICO_FLAVOR=release
 ```
