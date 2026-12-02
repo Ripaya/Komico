@@ -41,7 +41,9 @@ dependencies:
 
   # Mangayomi Extension Runtimes
   dart_eval: ^0.7.10
-  flutter_qjs: ^0.3.7
+  flutter_qjs:
+    git:
+      url: https://github.com/kodjodevf/flutter_qjs.git
 
   # Local Archives, RSS XML, Files, Permissions, Telemetry
   archive: ^4.0.9

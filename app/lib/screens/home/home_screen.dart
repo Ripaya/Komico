@@ -66,14 +66,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Future<void> _resumeReading(HistoryItem item) async {
     final sources = await ref.read(activeSourcesProvider.future);
+    if (!mounted) return;
     final source = sources.where((s) => s.id == item.sourceId).firstOrNull;
-    if (source == null || !mounted) {
+    if (source == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Install or enable the source extension to resume this chapter.')),
       );
       return;
     }
     final chapters = await source.getChapters(item.seriesUrl);
+    if (!mounted) return;
     final chapterIdx = chapters.indexWhere((c) => c.chapterUrl == item.chapterUrl);
     final effectiveChapters = chapters.isNotEmpty
         ? chapters

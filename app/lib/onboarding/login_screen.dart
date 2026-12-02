@@ -55,11 +55,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
             isExistingLogin: !_isSignUpMode,
           );
     } on CloudAccountExistsException catch (e) {
+      if (!mounted) return;
       setState(() {
         _isSignUpMode = false;
         _errorMessage = e.toString();
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() => _errorMessage = e.toString());
     } finally {
       if (mounted) setState(() => _isBusy = false);
@@ -81,11 +83,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
             isExistingLogin: !_isSignUpMode,
           );
     } on CloudAccountExistsException catch (e) {
+      if (!mounted) return;
       setState(() {
         _isSignUpMode = false;
         _errorMessage = e.toString();
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() => _errorMessage = e.toString());
     } finally {
       if (mounted) setState(() => _isBusy = false);
@@ -106,6 +110,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
             isExistingLogin: false,
           );
     } catch (e) {
+      if (!mounted) return;
       setState(() => _errorMessage = e.toString());
     } finally {
       if (mounted) setState(() => _isBusy = false);

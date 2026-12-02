@@ -299,11 +299,11 @@ class _ClipsScreenState extends ConsumerState<ClipsScreen> {
         Positioned(
           top: MediaQuery.of(context).padding.top + 16,
           left: 20,
-          child: GlassPanel(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: const GlassPanel(
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             borderRadius: 12,
             opacity: 0.14,
-            child: const Text(
+            child: Text(
               'ALPHA',
               style: TextStyle(
                 fontSize: 11,

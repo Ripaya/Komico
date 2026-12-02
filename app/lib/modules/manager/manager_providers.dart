@@ -221,8 +221,8 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
     required CloudVaultSnapshot snapshot,
     required bool isExistingLogin,
   }) async {
-    var profile = snapshot.profile ?? state.profile;
-    var preferences = snapshot.preferences ?? state.preferences;
+    final profile = snapshot.profile ?? state.profile;
+    final preferences = snapshot.preferences ?? state.preferences;
 
     if (snapshot.library != null) {
       await _db.setKv(_kvShelves, jsonEncode(snapshot.library!.shelves));
@@ -339,7 +339,7 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
     await _db.upsertInstalledScript(ext);
     final scripts = await _db.getInstalledScripts();
     state = state.copyWith(installedScripts: scripts);
-    logDiagnostic('Installed ${ext.runtimeType} extension: ${ext.name}');
+    logDiagnostic('Installed ${ext.engineType} extension: ${ext.name}');
   }
 
   Future<void> removeScriptExtension(String id) async {

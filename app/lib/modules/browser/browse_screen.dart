@@ -583,7 +583,7 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(s.name, style: Theme.of(context).textTheme.titleMedium),
-                              Text('${s.runtimeType} • ${s.lang.toUpperCase()} • v${s.version}',
+                              Text('${s.engineType} • ${s.lang.toUpperCase()} • v${s.version}',
                                   style: Theme.of(context).textTheme.bodyMedium),
                             ],
                           ),
@@ -999,7 +999,6 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
   }
 
   Future<void> _openChapter(int index) async {
-    final chapter = _chapters[index];
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => KomicoReaderScreen(

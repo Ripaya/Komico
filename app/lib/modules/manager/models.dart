@@ -598,7 +598,7 @@ class InstalledScriptExtension {
     required this.id,
     required this.name,
     required this.lang,
-    required this.runtimeType, // 'mangayomiDart' | 'mangayomiJs'
+    required this.engineType, // 'mangayomiDart' | 'mangayomiJs'
     required this.version,
     required this.baseUrl,
     required this.sourceCode,
@@ -609,7 +609,7 @@ class InstalledScriptExtension {
   final String id;
   final String name;
   final String lang;
-  final String runtimeType;
+  final String engineType;
   final String version;
   final String baseUrl;
   final String sourceCode;

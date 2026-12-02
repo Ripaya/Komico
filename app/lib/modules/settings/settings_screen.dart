@@ -555,7 +555,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 // 7. Build-Flavor Gated Developer & Diagnostics Section (Beta / Debug ONLY)
                 if (buildConfig.isDeveloperEnabled) ...[
                   SizedBox(height: spacing.sectionGap),
-                  _SectionHeader(title: 'Developer & Diagnostics', accent: Colors.amberAccent),
+                  const _SectionHeader(title: 'Developer & Diagnostics', accent: Colors.amberAccent),
                   GlassPanel(
                     blurSigma: prefs.glassBlurSigma,
                     borderColor: Colors.amberAccent.withValues(alpha: 0.35),

@@ -59,11 +59,11 @@ jobs:
             --run-number "${{ github.run_number }}" \
             $CHANNEL_ARG
 
-      - name: Setup Java 17 (Temurin)
+      - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
           cache: 'gradle'
 
       - name: Setup Flutter (stable)
@@ -86,8 +86,8 @@ jobs:
         id: signing
         env:
           SIGNING_PROFILE: ${{ steps.ver.outputs.signingProfile }}
-          ALPHA_KS_B64: ${{ secrets.KOMICO_ALPHA_KEYSTORE_BASE64 }}
-          RELEASE_KS_B64: ${{ secrets.KOMICO_RELEASE_KEYSTORE_BASE64 }}
+          ALPHA_KS_B64: ${{ secrets.KOMICO_ALPHA_KEYSTORE_BASE64 || secrets.ALPHA_KEYSTORE_BASE64 }}
+          RELEASE_KS_B64: ${{ secrets.KOMICO_RELEASE_KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
           KEYSTORE_PATH="$RUNNER_TEMP/komico-signing.jks"
           if [ "$SIGNING_PROFILE" = "alpha" ] && [ -n "$ALPHA_KS_B64" ]; then
@@ -109,13 +109,13 @@ jobs:
           KOMICO_VERSION_NAME: ${{ steps.ver.outputs.versionName }}
           KOMICO_VERSION_CODE: ${{ steps.ver.outputs.versionCode }}
           KOMICO_ALPHA_KEYSTORE_PATH: ${{ steps.signing.outputs.alpha_path }}
-          KOMICO_ALPHA_KEYSTORE_PASSWORD: ${{ secrets.KOMICO_ALPHA_KEYSTORE_PASSWORD }}
-          KOMICO_ALPHA_KEY_ALIAS: ${{ secrets.KOMICO_ALPHA_KEY_ALIAS }}
-          KOMICO_ALPHA_KEY_PASSWORD: ${{ secrets.KOMICO_ALPHA_KEY_PASSWORD }}
+          KOMICO_ALPHA_KEYSTORE_PASSWORD: ${{ secrets.KOMICO_ALPHA_KEYSTORE_PASSWORD || secrets.ALPHA_KEYSTORE_PASSWORD }}
+          KOMICO_ALPHA_KEY_ALIAS: ${{ secrets.KOMICO_ALPHA_KEY_ALIAS || secrets.ALPHA_KEY_ALIAS }}
+          KOMICO_ALPHA_KEY_PASSWORD: ${{ secrets.KOMICO_ALPHA_KEY_PASSWORD || secrets.ALPHA_KEY_PASSWORD }}
           KOMICO_RELEASE_KEYSTORE_PATH: ${{ steps.signing.outputs.release_path }}
-          KOMICO_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.KOMICO_RELEASE_KEYSTORE_PASSWORD }}
-          KOMICO_RELEASE_KEY_ALIAS: ${{ secrets.KOMICO_RELEASE_KEY_ALIAS }}
-          KOMICO_RELEASE_KEY_PASSWORD: ${{ secrets.KOMICO_RELEASE_KEY_PASSWORD }}
+          KOMICO_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.KOMICO_RELEASE_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          KOMICO_RELEASE_KEY_ALIAS: ${{ secrets.KOMICO_RELEASE_KEY_ALIAS || secrets.KEY_ALIAS }}
+          KOMICO_RELEASE_KEY_PASSWORD: ${{ secrets.KOMICO_RELEASE_KEY_PASSWORD || secrets.KEY_PASSWORD }}
         run: |
           DART_DEFINES=(
             "--dart-define=KOMICO_CHANNEL=${{ steps.ver.outputs.channel }}"

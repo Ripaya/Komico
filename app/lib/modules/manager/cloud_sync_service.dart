@@ -368,7 +368,7 @@ class KomicoAuthAndSyncService {
       ),
     );
 
-    final code = authResponse?.authorizationCode;
+    final code = authResponse.authorizationCode;
     if (code == null || code.isEmpty) {
       throw StateError('GitHub sign-in was cancelled.');
     }
@@ -380,7 +380,7 @@ class KomicoAuthAndSyncService {
       data: {
         'code': code,
         'redirectUri': redirectUrl,
-        'codeVerifier': authResponse?.codeVerifier,
+        'codeVerifier': authResponse.codeVerifier,
       },
     );
 
@@ -482,9 +482,6 @@ class KomicoAuthAndSyncService {
     });
 
     final encoded = ZipEncoder().encode(archive);
-    if (encoded == null) {
-      throw StateError('Failed to encode .komico archive');
-    }
     return destination.writeAsBytes(encoded, flush: true);
   }
 

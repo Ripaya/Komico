@@ -30,7 +30,7 @@ class RepoExtensionEntry {
     required this.downloadUrl,
     this.iconUrl,
     this.baseUrl = '',
-    this.runtimeType = 'mihon',
+    this.engineType = 'mihon',
   });
 
   final String repoId;
@@ -43,7 +43,7 @@ class RepoExtensionEntry {
   final String downloadUrl;
   final String? iconUrl;
   final String baseUrl;
-  final String runtimeType;
+  final String engineType;
 }
 
 final mihonBridgeProvider = Provider<MihonBridgeClient>((ref) => MihonBridgeClient());
@@ -95,7 +95,7 @@ class KomicoFetcherEngine {
 
     // Tier 2: Mangayomi Dart / JS Scripts
     for (final script in installedScripts.where((s) => s.enabled)) {
-      if (script.runtimeType == 'mangayomiDart') {
+      if (script.engineType == 'mangayomiDart') {
         sources.add(MangayomiDartSource(script: script));
       } else {
         sources.add(MangayomiJsSource(script: script));
@@ -298,7 +298,7 @@ class KomicoFetcherEngine {
             downloadUrl: (item['sourceCodeUrl'] ?? '').toString(),
             iconUrl: item['iconUrl'] as String?,
             baseUrl: (item['baseUrl'] ?? '').toString(),
-            runtimeType: runtime,
+            engineType: runtime,
           ),
         );
       } else {
@@ -319,7 +319,7 @@ class KomicoFetcherEngine {
             versionCode: (item['code'] as num?)?.toInt() ?? 1,
             downloadUrl: apkUrl,
             iconUrl: iconUrl,
-            runtimeType: 'mihon',
+            engineType: 'mihon',
           ),
         );
       }
@@ -349,7 +349,7 @@ class KomicoFetcherEngine {
       id: entry.pkgName,
       name: entry.name,
       lang: entry.lang,
-      runtimeType: entry.runtimeType,
+      engineType: entry.engineType,
       version: entry.version,
       baseUrl: entry.baseUrl,
       sourceCode: code,
