@@ -168,11 +168,6 @@ android {
                 !isAlphaChannel && hasReleaseSigning -> signingConfigs.getByName("release")
                 else -> signingConfigs.getByName("debug")
             }
-            if (isAlphaChannel && !resolvedVersionName.contains("alpha")) {
-                versionNameSuffix = "-alpha"
-            } else if (isBetaChannel && !resolvedVersionName.contains("beta")) {
-                versionNameSuffix = "-beta"
-            }
             isMinifyEnabled = false
             isShrinkResources = false
         }

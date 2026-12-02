@@ -9,30 +9,36 @@ on:
       - '.github/workflows/build-komico-apk.yml'
   push:
     branches: [main]
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       channel:
-        description: 'Release channel to build'
+        description: 'Manual Alpha rebuild (for Beta/Stable use Bump & Release workflow)'
         required: true
         default: 'alpha'
         type: choice
         options:
           - alpha
-          - beta
-          - stable
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Git ref or tag to build (e.g. refs/tags/v0.1.0-beta)'
+        required: false
+        type: string
+      channel:
+        description: 'Channel override (alpha, beta, stable)'
+        required: false
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: komico-apk-${{ github.ref }}
+  group: komico-apk-${{ inputs.ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-android:
-    name: Analyze, Test & Build Komico (${{ github.ref_name }})
+    name: Analyze, Test & Build Komico (${{ inputs.channel || (github.event_name == 'pull_request' && 'pr' || 'alpha') }})
     runs-on: ubuntu-latest
     timeout-minutes: 35
 
@@ -40,6 +46,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref || github.ref }}
           fetch-depth: 0
 
       - name: Setup Node.js 22 (version resolver)
@@ -50,12 +57,13 @@ jobs:
       - name: Resolve semantic version, build flavor & channel
         id: ver
         run: |
+          TARGET_REF="${{ inputs.ref || github.ref }}"
           CHANNEL_ARG=""
           if [ -n "${{ inputs.channel }}" ]; then
             CHANNEL_ARG="--channel ${{ inputs.channel }}"
           fi
           node scripts/version.mjs resolve \
-            --ref "${{ github.ref }}" \
+            --ref "$TARGET_REF" \
             --run-number "${{ github.run_number }}" \
             $CHANNEL_ARG
 
@@ -204,7 +212,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tagName }}
-          name: ${{ steps.ver.outputs.isRollingAlpha == 'true' && format('Komico Alpha (v{0})', steps.ver.outputs.versionName) || format('Komico v{0}', steps.ver.outputs.versionName) }}
+          name: ${{ steps.ver.outputs.isRollingAlpha == 'true' && format('Komico Alpha (v{0})', steps.ver.outputs.versionName) || (steps.ver.outputs.channel == 'beta' && format('Komico v{0} (Beta)', steps.ver.outputs.versionName) || format('Komico v{0}', steps.ver.outputs.versionName)) }}
           body: ${{ steps.ver.outputs.isRollingAlpha == 'true' && format('Rolling Alpha developer preview **v{0}** (build `{1}`). Signed with the dedicated Alpha keystore (`ripe.komico.a_dev`) so Alpha builds upgrade seamlessly without affecting Beta or Stable.', steps.ver.outputs.versionName, steps.ver.outputs.versionCode) || '' }}
           prerelease: ${{ steps.ver.outputs.isPrerelease == 'true' }}
           make_latest: ${{ steps.ver.outputs.channel == 'stable' && 'true' || 'false' }}

@@ -1,27 +1,31 @@
-name: Bump Komico Version & Tag Release
+name: Manual Beta / Stable Release
 
 on:
   workflow_dispatch:
     inputs:
-      bump:
-        description: 'Semantic version bump type'
+      release_type:
+        description: 'Manual release type (Beta bumps Y; Stable auto-promotes X after 10 minor releases or use minor/major)'
         required: true
-        default: 'patch'
+        default: 'beta'
         type: choice
         options:
-          - patch
-          - minor
-          - major
           - beta
-          - stable
+          - stable_auto
+          - stable_minor
+          - stable_major
 
 permissions:
   contents: write
 
 jobs:
   bump-and-tag:
-    name: Bump & Tag (${{ inputs.bump }})
+    name: Bump X.Y.Z & Tag (${{ inputs.release_type }})
     runs-on: ubuntu-latest
+    outputs:
+      tagName: ${{ steps.bump.outputs.tagName }}
+      channel: ${{ steps.bump.outputs.channel }}
+      versionName: ${{ steps.bump.outputs.versionName }}
+      versionCode: ${{ steps.bump.outputs.versionCode }}
 
     steps:
       - name: Checkout main branch
@@ -37,13 +41,22 @@ jobs:
 
       - name: Bump version across app/pubspec.yaml and service/package.json
         id: bump
-        run: node scripts/version.mjs bump "${{ inputs.bump }}" --write
+        run: node scripts/version.mjs bump "${{ inputs.release_type }}" --write
 
       - name: Commit version bump and push release tag
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add app/pubspec.yaml service/package.json
-          git commit -m "chore(release): bump Komico to ${{ steps.bump.outputs.versionName }} (+${{ steps.bump.outputs.versionCode }})"
-          git tag -a "${{ steps.bump.outputs.tagName }}" -m "Komico ${{ steps.bump.outputs.versionName }}"
+          git commit -m "chore(release): ${{ steps.bump.outputs.channel }} v${{ steps.bump.outputs.versionName }} (+${{ steps.bump.outputs.versionCode }}) [skip ci]"
+          git tag -a "${{ steps.bump.outputs.tagName }}" -m "Komico ${{ steps.bump.outputs.channel }} v${{ steps.bump.outputs.versionName }}"
           git push origin main --follow-tags
+
+  build-and-publish:
+    name: Build & Publish ${{ needs.bump-and-tag.outputs.channel }} v${{ needs.bump-and-tag.outputs.versionName }}
+    needs: bump-and-tag
+    uses: ./.github/workflows/build-komico-apk.yml
+    with:
+      ref: refs/tags/${{ needs.bump-and-tag.outputs.tagName }}
+      channel: ${{ needs.bump-and-tag.outputs.channel }}
+    secrets: inherit
