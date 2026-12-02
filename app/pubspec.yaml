@@ -1,7 +1,7 @@
 name: komico
 description: "Komico (ripe.komico) — Spacious glassmorphic reader for Manga, Manhwa, Manhua, Webtoons, and Comics with zero-backend cloud sync."
 publish_to: 'none'
-version: 1.0.0+10000
+version: 0.0.1+1
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

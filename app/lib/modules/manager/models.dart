@@ -30,8 +30,8 @@ class KomicoBuildConfig {
   factory KomicoBuildConfig.fromEnvironment() {
     const rawFlavor = String.fromEnvironment('KOMICO_FLAVOR', defaultValue: 'debug');
     const rawChannel = String.fromEnvironment('KOMICO_CHANNEL', defaultValue: 'alpha');
-    const versionName = String.fromEnvironment('KOMICO_VERSION_NAME', defaultValue: '1.0.0');
-    const versionCode = int.fromEnvironment('KOMICO_VERSION_CODE', defaultValue: 10000);
+    const versionName = String.fromEnvironment('KOMICO_VERSION_NAME', defaultValue: '0.0.1');
+    const versionCode = int.fromEnvironment('KOMICO_VERSION_CODE', defaultValue: 1);
     const serviceBaseUrl = String.fromEnvironment(
       'KOMICO_SERVICE_URL',
       defaultValue: 'https://api.komico.app',

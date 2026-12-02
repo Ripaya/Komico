@@ -1,19 +1,20 @@
 #!/usr/bin/env node
 /**
- * Komico (`ripe.komico`) Refined Semantic Versioning & Release Channel Engine.
+ * Komico (`ripe.komico`) Automated Semantic Versioning & Release Channel Engine.
+ *
+ * Format: X.Y.Z
+ *   - X (major): Major updates in Stable (or after 10 minor stable updates); resets Y=0, Z=0.
+ *   - Y (minor): Minor updates in Stable and updates in Beta; resets Z=0.
+ *   - Z (alpha): Automated Alpha build counter; increments per commit on main since last X.Y bump.
  *
  * Monotonic Android versionCode formula:
- *   major * 10_000_000 + minor * 100_000 + patch * 1_000 + stageOffset
- *   - alpha  (ripe.komico.a_dev, dedicated Alpha keystore): 0..499
+ *   major * 10_000_000 + minor * 100_000 + Math.min(99, patch) * 1_000 + stageOffset
+ *   - alpha  (ripe.komico.a_dev, dedicated Alpha keystore): 1..499
  *   - beta   (ripe.komico, shared Release keystore):        500..998
  *   - stable (ripe.komico, shared Release keystore):        999
- *
- * Guarantees:
- *   - alpha < beta < stable for the exact same X.Y.Z
- *   - Seamless upgrades between Beta and Stable (same package ID + Release signing key)
- *   - Strict isolation for Alpha ('.a_dev' suffix + dedicated Alpha signing key)
  */
 
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,10 +42,11 @@ export function parseVersion(raw) {
 }
 
 export function computeVersionCode({ major, minor, patch, channel, prereleaseNum = 1, runNumber = 1 }) {
-  if (major < 0 || major > 200 || minor < 0 || minor > 99 || patch < 0 || patch > 99) {
+  if (major < 0 || major > 200 || minor < 0 || minor > 99 || patch < 0) {
     throw new Error(`Version numbers out of Android versionCode bounds: ${major}.${minor}.${patch}`);
   }
-  const base = major * 10_000_000 + minor * 100_000 + patch * 1_000;
+  const clampedPatch = Math.min(99, patch);
+  const base = major * 10_000_000 + minor * 100_000 + clampedPatch * 1_000;
   if (channel === 'stable') {
     return base + 999;
   }
@@ -52,7 +54,6 @@ export function computeVersionCode({ major, minor, patch, channel, prereleaseNum
     const n = Math.max(1, Math.min(498, Number(prereleaseNum) || 1));
     return base + 500 + n;
   }
-  // Alpha rolling channel
   const offset = Math.max(1, Math.min(499, Number(runNumber || prereleaseNum) || 1));
   return base + offset;
 }
@@ -65,6 +66,29 @@ export function readBasePubspecVersion(pubspecContent) {
   return parseVersion(match[1]);
 }
 
+function resolveGitAlphaCount(major, minor, fallbackZ) {
+  try {
+    const baseCommit = execSync(
+      `git log -n 1 --format=%H -S "version: ${major}.${minor}." -- app/pubspec.yaml`,
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    ).trim();
+    if (baseCommit) {
+      const countStr = execSync(`git rev-list --count ${baseCommit}..HEAD`, {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      const count = Number(countStr);
+      if (Number.isFinite(count) && count >= 0) {
+        return Math.max(1, count + 1);
+      }
+    }
+  } catch {
+    // Ignore git errors in non-git / shallow test environments.
+  }
+  return Math.max(1, fallbackZ || 1);
+}
+
 /**
  * Resolves channel, build flavor, versionName, versionCode, tagName, and Android appId
  * from a Git ref (`refs/tags/v...`, `refs/heads/main`, etc.) or explicit channel override.
@@ -73,7 +97,8 @@ export function resolveBuildMetadata({
   gitRef = '',
   explicitChannel = '',
   runNumber = 1,
-  baseVersion = '1.0.0',
+  alphaCount = null,
+  baseVersion = '0.0.1',
 }) {
   const base = parseVersion(baseVersion);
   const tagMatch = /^refs\/tags\/(v.+)$/.exec(gitRef);
@@ -83,15 +108,11 @@ export function resolveBuildMetadata({
     const parsed = parseVersion(tag);
     if (parsed.prerelease === 'beta') {
       const versionName = `${parsed.major}.${parsed.minor}.${parsed.patch}-beta.${parsed.prereleaseNum}`;
-      const versionCode = computeVersionCode({
-        ...parsed,
-        channel: 'beta',
-      });
       return {
         channel: 'beta',
         flavor: 'beta',
         versionName,
-        versionCode,
+        versionCode: computeVersionCode({ ...parsed, channel: 'beta' }),
         tagName: tag,
         isPrerelease: true,
         isRollingAlpha: false,
@@ -101,17 +122,12 @@ export function resolveBuildMetadata({
     }
 
     if (parsed.prerelease === 'alpha') {
-      const versionName = `${parsed.major}.${parsed.minor}.${parsed.patch}-alpha.${parsed.prereleaseNum}`;
-      const versionCode = computeVersionCode({
-        ...parsed,
-        channel: 'alpha',
-        runNumber: parsed.prereleaseNum,
-      });
+      const versionName = `${parsed.major}.${parsed.minor}.${parsed.patch}`;
       return {
         channel: 'alpha',
         flavor: 'debug',
         versionName,
-        versionCode,
+        versionCode: computeVersionCode({ ...parsed, channel: 'alpha', runNumber }),
         tagName: 'alpha',
         isPrerelease: true,
         isRollingAlpha: true,
@@ -120,17 +136,12 @@ export function resolveBuildMetadata({
       };
     }
 
-    // Stable release tag (vX.Y.Z)
     const versionName = `${parsed.major}.${parsed.minor}.${parsed.patch}`;
-    const versionCode = computeVersionCode({
-      ...parsed,
-      channel: 'stable',
-    });
     return {
       channel: 'stable',
       flavor: 'release',
       versionName,
-      versionCode,
+      versionCode: computeVersionCode({ ...parsed, channel: 'stable' }),
       tagName: tag,
       isPrerelease: false,
       isRollingAlpha: false,
@@ -174,14 +185,14 @@ export function resolveBuildMetadata({
     };
   }
 
-  // Default: rolling Alpha channel
-  const alphaBuild = Math.max(1, Number(runNumber) || 1);
-  const versionName = `${base.major}.${base.minor}.${base.patch}-alpha.${alphaBuild}`;
+  // Automated rolling Alpha channel: X.Y.Z where Z increments per commit since last X.Y bump
+  const z = alphaCount != null ? Math.max(1, Number(alphaCount)) : Math.max(1, base.patch || 1);
+  const versionName = `${base.major}.${base.minor}.${z}`;
   return {
     channel: 'alpha',
     flavor: 'debug',
     versionName,
-    versionCode: computeVersionCode({ ...base, channel: 'alpha', runNumber: alphaBuild }),
+    versionCode: computeVersionCode({ major: base.major, minor: base.minor, patch: z, channel: 'alpha', runNumber }),
     tagName: 'alpha',
     isPrerelease: true,
     isRollingAlpha: true,
@@ -210,7 +221,7 @@ export function bumpVersion(currentRaw, bumpType) {
       };
     }
     case 'patch': {
-      const next = { major: cur.major, minor: cur.minor, patch: cur.patch + 1, channel: 'stable' };
+      const next = { major: cur.major, minor: cur.minor, patch: cur.patch + 1, channel: 'alpha' };
       return {
         versionName: `${next.major}.${next.minor}.${next.patch}`,
         versionCode: computeVersionCode(next),
@@ -221,12 +232,12 @@ export function bumpVersion(currentRaw, bumpType) {
       const isAlreadyBeta = cur.prerelease === 'beta';
       const next = {
         major: cur.major,
-        minor: cur.minor,
-        patch: isAlreadyBeta ? cur.patch : cur.patch + 1,
+        minor: isAlreadyBeta ? cur.minor : cur.minor + 1,
+        patch: 0,
         channel: 'beta',
         prereleaseNum: isAlreadyBeta ? cur.prereleaseNum + 1 : 1,
       };
-      const versionName = `${next.major}.${next.minor}.${next.patch}-beta.${next.prereleaseNum}`;
+      const versionName = `${next.major}.${next.minor}.0-beta.${next.prereleaseNum}`;
       return {
         versionName,
         versionCode: computeVersionCode(next),
@@ -234,8 +245,16 @@ export function bumpVersion(currentRaw, bumpType) {
       };
     }
     case 'stable': {
-      const next = { major: cur.major, minor: cur.minor, patch: cur.patch, channel: 'stable' };
-      const versionName = `${next.major}.${next.minor}.${next.patch}`;
+      const isAlreadyBeta = cur.prerelease === 'beta';
+      let next;
+      if (isAlreadyBeta) {
+        next = { major: cur.major, minor: cur.minor, patch: 0, channel: 'stable' };
+      } else if (cur.minor >= 10) {
+        next = { major: cur.major + 1, minor: 0, patch: 0, channel: 'stable' };
+      } else {
+        next = { major: cur.major, minor: cur.minor + 1, patch: 0, channel: 'stable' };
+      }
+      const versionName = `${next.major}.${next.minor}.0`;
       return {
         versionName,
         versionCode: computeVersionCode(next),
@@ -280,10 +299,12 @@ function runCli() {
     };
     const pubspec = fs.readFileSync(PUBSPEC_PATH, 'utf8');
     const base = readBasePubspecVersion(pubspec);
+    const alphaCount = resolveGitAlphaCount(base.major, base.minor, base.patch);
     const meta = resolveBuildMetadata({
       gitRef: getArg('--ref', process.env.GITHUB_REF || ''),
       explicitChannel: getArg('--channel', ''),
       runNumber: Number(getArg('--run-number', process.env.GITHUB_RUN_NUMBER || '1')),
+      alphaCount,
       baseVersion: `${base.major}.${base.minor}.${base.patch}${base.prerelease ? `-${base.prerelease}.${base.prereleaseNum}` : ''}`,
     });
     writeGithubOutput(meta);

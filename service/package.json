@@ -1,6 +1,6 @@
 {
   "name": "komico-service",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "private": true,
   "type": "module",
   "description": "Komico (ripe.komico) companion backend service for unique username registry, WebAuthn passkey challenges, GitHub OAuth code exchange, read-only metadata/clips caching, and release channel update checks.",

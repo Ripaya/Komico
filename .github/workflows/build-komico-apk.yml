@@ -155,6 +155,14 @@ jobs:
 
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             cp app/build/app/outputs/flutter-apk/app-debug.apk "$OUT_DIR/komico-${VER}-pr-debug.apk"
+          elif [ "$CH" = "alpha" ]; then
+            for abi in arm64-v8a armeabi-v7a x86_64; do
+              SRC="app/build/app/outputs/flutter-apk/app-${abi}-release.apk"
+              if [ -f "$SRC" ]; then
+                cp "$SRC" "$OUT_DIR/komico-alpha-${abi}.apk"
+              fi
+            done
+            cp app/build/app/outputs/flutter-apk/app-release.apk "$OUT_DIR/komico-alpha-universal.apk"
           else
             for abi in arm64-v8a armeabi-v7a x86_64; do
               SRC="app/build/app/outputs/flutter-apk/app-${abi}-release.apk"
@@ -180,13 +188,25 @@ jobs:
           path: ${{ steps.stage.outputs.assets_dir }}/*
           retention-days: 14
 
+      - name: Clear stale assets from rolling Alpha release
+        if: github.event_name != 'pull_request' && steps.ver.outputs.isRollingAlpha == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view alpha >/dev/null 2>&1; then
+            for asset in $(gh release view alpha --json assets -q '.assets[].name'); do
+              gh release delete-asset alpha "$asset" --yes || true
+            done
+          fi
+
       - name: Publish GitHub Release (Rolling Alpha / Versioned Beta / Stable)
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tagName }}
-          name: ${{ steps.ver.outputs.isRollingAlpha == 'true' && format('Komico Alpha ({0})', steps.ver.outputs.versionName) || format('Komico v{0}', steps.ver.outputs.versionName) }}
+          name: ${{ steps.ver.outputs.isRollingAlpha == 'true' && format('Komico Alpha (v{0})', steps.ver.outputs.versionName) || format('Komico v{0}', steps.ver.outputs.versionName) }}
+          body: ${{ steps.ver.outputs.isRollingAlpha == 'true' && format('Rolling Alpha developer preview **v{0}** (build `{1}`). Signed with the dedicated Alpha keystore (`ripe.komico.a_dev`) so Alpha builds upgrade seamlessly without affecting Beta or Stable.', steps.ver.outputs.versionName, steps.ver.outputs.versionCode) || '' }}
           prerelease: ${{ steps.ver.outputs.isPrerelease == 'true' }}
           make_latest: ${{ steps.ver.outputs.channel == 'stable' && 'true' || 'false' }}
-          generate_release_notes: true
+          generate_release_notes: ${{ steps.ver.outputs.isRollingAlpha != 'true' }}
           files: ${{ steps.stage.outputs.assets_dir }}/*
