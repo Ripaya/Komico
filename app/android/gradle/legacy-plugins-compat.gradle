@@ -95,6 +95,17 @@ gradle.beforeProject { proj ->
                     if (task.hasProperty("compilerOptions")) {
                         def jvmTargetClass = task.class.classLoader.loadClass("org.jetbrains.kotlin.gradle.dsl.JvmTarget")
                         task.compilerOptions.jvmTarget.set(jvmTargetClass.valueOf("JVM_17"))
+                        try {
+                            def kvClass = task.class.classLoader.loadClass("org.jetbrains.kotlin.gradle.dsl.KotlinVersion")
+                            def curLang = task.compilerOptions.languageVersion.orNull
+                            if (curLang != null && curLang.ordinal() < kvClass.valueOf("KOTLIN_2_0").ordinal()) {
+                                task.compilerOptions.languageVersion.set(kvClass.valueOf("KOTLIN_2_0"))
+                            }
+                            def curApi = task.compilerOptions.apiVersion.orNull
+                            if (curApi != null && curApi.ordinal() < kvClass.valueOf("KOTLIN_2_0").ordinal()) {
+                                task.compilerOptions.apiVersion.set(kvClass.valueOf("KOTLIN_2_0"))
+                            }
+                        } catch (Throwable ignoredKv) {}
                     }
                 } catch (Throwable ignored3) {}
                 try {
