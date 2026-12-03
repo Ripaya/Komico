@@ -130,14 +130,18 @@ class GoogleDriveVaultAdapter implements CloudVaultAdapter {
           final name = file.name;
           final id = file.id;
           if (name == null || id == null || !managedFiles.contains(name)) continue;
-          final media = await api.files.get(
-            id,
-            downloadOptions: drive.DownloadOptions.fullMedia,
-          ) as drive.Media;
-          final bytes = await media.stream.expand((chunk) => chunk).toList();
-          final decoded = jsonDecode(utf8.decode(bytes));
-          if (decoded is Map<String, dynamic>) {
-            fileMap[name] = decoded;
+          try {
+            final media = await api.files.get(
+              id,
+              downloadOptions: drive.DownloadOptions.fullMedia,
+            ) as drive.Media;
+            final bytes = await media.stream.expand((chunk) => chunk).toList();
+            final decoded = jsonDecode(utf8.decode(bytes));
+            if (decoded is Map<String, dynamic>) {
+              fileMap[name] = decoded;
+            }
+          } catch (_) {
+            // Skip malformed individual vault file rather than aborting entire sync.
           }
         }
 
@@ -210,7 +214,8 @@ class GitHubGistVaultAdapter implements CloudVaultAdapter {
       if (raw is! Map<String, dynamic>) continue;
       final desc = (raw['description'] ?? '').toString().trim();
       final files = raw['files'] as Map<String, dynamic>? ?? {};
-      if (desc == gistDescription || files.containsKey('profile.json')) {
+      if (desc == gistDescription ||
+          (files.containsKey('profile.json') && files.containsKey('preferences.json'))) {
         return raw;
       }
     }
@@ -236,11 +241,26 @@ class GitHubGistVaultAdapter implements CloudVaultAdapter {
 
     for (final name in GoogleDriveVaultAdapter.managedFiles) {
       final fileObj = files[name] as Map<String, dynamic>?;
-      final content = fileObj?['content']?.toString();
+      if (fileObj == null) continue;
+      String? content = fileObj['content']?.toString();
+      final isTruncated = fileObj['truncated'] == true;
+      final rawUrl = fileObj['raw_url']?.toString();
+      if (isTruncated && rawUrl != null && rawUrl.isNotEmpty) {
+        try {
+          final rawRes = await _dio.get<String>(rawUrl, options: _authOptions);
+          if (rawRes.data != null && rawRes.data!.isNotEmpty) {
+            content = rawRes.data;
+          }
+        } catch (_) {}
+      }
       if (content == null || content.isEmpty) continue;
-      final decoded = jsonDecode(content);
-      if (decoded is Map<String, dynamic>) {
-        parsed[name] = decoded;
+      try {
+        final decoded = jsonDecode(content);
+        if (decoded is Map<String, dynamic>) {
+          parsed[name] = decoded;
+        }
+      } catch (_) {
+        // Ignore single corrupt gist file so remaining vault state still loads.
       }
     }
     return _snapshotFromJsonMap(parsed);
@@ -299,7 +319,15 @@ class KomicoAuthAndSyncService {
   static const _keyProvider = 'komico_auth_provider';
   static const _keyGithubToken = 'komico_github_token';
   static const _keyGoogleToken = 'komico_google_token';
+  static const _keyGoogleRefreshToken = 'komico_google_refresh_token';
+  static const _keyGoogleTokenExpiry = 'komico_google_token_expiry';
   static const _keySessionToken = 'komico_service_session';
+
+  static const _googleRedirectUrl = 'ripe.komico://oauth-callback';
+  static const _googleServiceConfig = AuthorizationServiceConfiguration(
+    authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+    tokenEndpoint: 'https://oauth2.googleapis.com/token',
+  );
 
   final GoogleSignIn _googleSignIn = GoogleSignIn(
     scopes: [drive.DriveApi.driveFileScope],
@@ -313,10 +341,53 @@ class KomicoAuthAndSyncService {
     );
   }
 
+  Future<String?> _getValidGooglePkceToken() async {
+    var accessToken = await _secureStorage.read(key: _keyGoogleToken);
+    if (accessToken == null || accessToken.isEmpty) return null;
+
+    final expiryRaw = await _secureStorage.read(key: _keyGoogleTokenExpiry);
+    final expiry = expiryRaw != null ? DateTime.tryParse(expiryRaw) : null;
+    final needsRefresh =
+        expiry != null && DateTime.now().toUtc().isAfter(expiry.subtract(const Duration(minutes: 2)));
+
+    if (needsRefresh && buildConfig.googleClientId.isNotEmpty) {
+      final refreshToken = await _secureStorage.read(key: _keyGoogleRefreshToken);
+      if (refreshToken != null && refreshToken.isNotEmpty) {
+        try {
+          final refreshed = await _appAuth.token(
+            TokenRequest(
+              buildConfig.googleClientId,
+              _googleRedirectUrl,
+              serviceConfiguration: _googleServiceConfig,
+              refreshToken: refreshToken,
+              scopes: const ['openid', 'email', drive.DriveApi.driveFileScope],
+            ),
+          );
+          if (refreshed.accessToken != null && refreshed.accessToken!.isNotEmpty) {
+            accessToken = refreshed.accessToken!;
+            await _secureStorage.write(key: _keyGoogleToken, value: accessToken);
+            if (refreshed.refreshToken != null && refreshed.refreshToken!.isNotEmpty) {
+              await _secureStorage.write(key: _keyGoogleRefreshToken, value: refreshed.refreshToken);
+            }
+            if (refreshed.accessTokenExpirationDateTime != null) {
+              await _secureStorage.write(
+                key: _keyGoogleTokenExpiry,
+                value: refreshed.accessTokenExpirationDateTime!.toUtc().toIso8601String(),
+              );
+            }
+          }
+        } catch (_) {
+          // Return last known token so caller surfaces an auth error cleanly if rejected.
+        }
+      }
+    }
+    return accessToken;
+  }
+
   Future<CloudVaultAdapter?> getActiveAdapter() async {
     final provider = await loadSavedProvider();
     if (provider == AuthProviderType.google) {
-      final oauthToken = await _secureStorage.read(key: _keyGoogleToken);
+      final oauthToken = await _getValidGooglePkceToken();
       if (oauthToken != null && oauthToken.isNotEmpty) {
         return GoogleDriveVaultAdapter(
           authHeaders: {'Authorization': 'Bearer $oauthToken'},
@@ -372,17 +443,11 @@ class KomicoAuthAndSyncService {
   }
 
   Future<CloudVaultSnapshot> _signInWithGooglePkce({required bool isSignUp}) async {
-    const redirectUrl = 'ripe.komico://oauth-callback';
-    const serviceConfig = AuthorizationServiceConfiguration(
-      authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
-      tokenEndpoint: 'https://oauth2.googleapis.com/token',
-    );
-
     final tokenResponse = await _appAuth.authorizeAndExchangeCode(
       AuthorizationTokenRequest(
         buildConfig.googleClientId,
-        redirectUrl,
-        serviceConfiguration: serviceConfig,
+        _googleRedirectUrl,
+        serviceConfiguration: _googleServiceConfig,
         scopes: const ['openid', 'email', drive.DriveApi.driveFileScope],
       ),
     );
@@ -402,6 +467,15 @@ class KomicoAuthAndSyncService {
 
     await _secureStorage.write(key: _keyProvider, value: AuthProviderType.google.name);
     await _secureStorage.write(key: _keyGoogleToken, value: accessToken);
+    if (tokenResponse.refreshToken != null && tokenResponse.refreshToken!.isNotEmpty) {
+      await _secureStorage.write(key: _keyGoogleRefreshToken, value: tokenResponse.refreshToken);
+    }
+    if (tokenResponse.accessTokenExpirationDateTime != null) {
+      await _secureStorage.write(
+        key: _keyGoogleTokenExpiry,
+        value: tokenResponse.accessTokenExpirationDateTime!.toUtc().toIso8601String(),
+      );
+    }
     if (alreadyExists) {
       return adapter.pullVault();
     }
@@ -522,6 +596,8 @@ class KomicoAuthAndSyncService {
     await _secureStorage.delete(key: _keyProvider);
     await _secureStorage.delete(key: _keyGithubToken);
     await _secureStorage.delete(key: _keyGoogleToken);
+    await _secureStorage.delete(key: _keyGoogleRefreshToken);
+    await _secureStorage.delete(key: _keyGoogleTokenExpiry);
     await _secureStorage.delete(key: _keySessionToken);
   }
 
@@ -600,10 +676,14 @@ class KomicoAuthAndSyncService {
 
     for (final entry in archive) {
       if (!entry.isFile || !GoogleDriveVaultAdapter.managedFiles.contains(entry.name)) continue;
-      final contentBytes = entry.content as List<int>;
-      final decoded = jsonDecode(utf8.decode(contentBytes));
-      if (decoded is Map<String, dynamic>) {
-        files[entry.name] = decoded;
+      try {
+        final contentBytes = entry.content as List<int>;
+        final decoded = jsonDecode(utf8.decode(contentBytes));
+        if (decoded is Map<String, dynamic>) {
+          files[entry.name] = decoded;
+        }
+      } catch (_) {
+        // Ignore single malformed file inside backup archive.
       }
     }
 

@@ -33,10 +33,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
   bool _isBusy = false;
   String? _errorMessage;
 
+  late final TapGestureRecognizer _toggleAuthModeRecognizer = TapGestureRecognizer()
+    ..onTap = () {
+      if (!mounted) return;
+      setState(() {
+        _isSignUpMode = !_isSignUpMode;
+        _errorMessage = null;
+      });
+    };
+
   bool get _canProceed => _acceptedPrivacy && _acceptedTerms && !_isBusy;
 
   @override
   void dispose() {
+    _toggleAuthModeRecognizer.dispose();
     _rotationController.dispose();
     super.dispose();
   }
@@ -391,7 +401,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
               padding: EdgeInsets.symmetric(horizontal: spacing.horizontalPadding, vertical: 24),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  minHeight: MediaQuery.of(context).size.height - 96,
+                  minHeight: math.max(
+                    0,
+                    MediaQuery.of(context).size.height - MediaQuery.of(context).padding.vertical - 48,
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -497,11 +510,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
                                               fontWeight: FontWeight.w700,
                                               decoration: TextDecoration.underline,
                                             ),
-                                            recognizer: TapGestureRecognizer()
-                                              ..onTap = () => setState(() {
-                                                    _isSignUpMode = false;
-                                                    _errorMessage = null;
-                                                  }),
+                                            recognizer: _toggleAuthModeRecognizer,
                                           ),
                                           const TextSpan(text: ' to log in.'),
                                         ]
@@ -514,11 +523,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
                                               fontWeight: FontWeight.w700,
                                               decoration: TextDecoration.underline,
                                             ),
-                                            recognizer: TapGestureRecognizer()
-                                              ..onTap = () => setState(() {
-                                                    _isSignUpMode = true;
-                                                    _errorMessage = null;
-                                                  }),
+                                            recognizer: _toggleAuthModeRecognizer,
                                           ),
                                           const TextSpan(text: ' to start by creating an account.'),
                                         ],
@@ -600,7 +605,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
   }
 }
 
-class _LegalCheckboxRow extends StatelessWidget {
+class _LegalCheckboxRow extends StatefulWidget {
   const _LegalCheckboxRow({
     required this.checked,
     required this.labelPrefix,
@@ -616,30 +621,50 @@ class _LegalCheckboxRow extends StatelessWidget {
   final VoidCallback onLinkTap;
 
   @override
+  State<_LegalCheckboxRow> createState() => _LegalCheckboxRowState();
+}
+
+class _LegalCheckboxRowState extends State<_LegalCheckboxRow> {
+  late final TapGestureRecognizer _prefixRecognizer = TapGestureRecognizer()
+    ..onTap = () => widget.onChanged(!widget.checked);
+  late final TapGestureRecognizer _linkRecognizer = TapGestureRecognizer()
+    ..onTap = () => widget.onLinkTap();
+
+  @override
+  void dispose() {
+    _prefixRecognizer.dispose();
+    _linkRecognizer.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Row(
         children: [
           Checkbox(
-            value: checked,
+            value: widget.checked,
             activeColor: KomicoPalette.primaryAccent,
-            onChanged: (v) => onChanged(v ?? false),
+            onChanged: (v) => widget.onChanged(v ?? false),
           ),
           Expanded(
             child: RichText(
               text: TextSpan(
                 style: Theme.of(context).textTheme.bodyMedium,
                 children: [
-                  TextSpan(text: labelPrefix),
                   TextSpan(
-                    text: linkLabel,
+                    text: widget.labelPrefix,
+                    recognizer: _prefixRecognizer,
+                  ),
+                  TextSpan(
+                    text: widget.linkLabel,
                     style: const TextStyle(
                       color: KomicoPalette.textPrimary,
                       fontWeight: FontWeight.w600,
                       decoration: TextDecoration.underline,
                     ),
-                    recognizer: TapGestureRecognizer()..onTap = onLinkTap,
+                    recognizer: _linkRecognizer,
                   ),
                 ],
               ),

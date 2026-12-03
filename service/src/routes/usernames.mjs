@@ -46,12 +46,19 @@ export function createUsernameRoutes({ db, config }) {
         return sendJson(res, 409, { error: 'Username is already claimed by another passkey.' });
       }
 
-      const record = db.claimUsername({
-        username: check.normalized,
-        credentialId: session.credentialId,
-        displayName: typeof body.displayName === 'string' ? body.displayName.slice(0, 64) : '',
-      });
-      return sendJson(res, 201, { claimed: true, username: record.username });
+      try {
+        const record = db.claimUsername({
+          username: check.normalized,
+          credentialId: session.credentialId,
+          displayName: typeof body.displayName === 'string' ? body.displayName.slice(0, 64) : '',
+        });
+        return sendJson(res, 201, { claimed: true, username: record.username });
+      } catch (err) {
+        if (err?.code === 'ERR_SQLITE_ERROR' || /UNIQUE|PRIMARY KEY|constraint/i.test(err?.message || '')) {
+          return sendJson(res, 409, { error: 'Username is already claimed by another passkey.' });
+        }
+        throw err;
+      }
     },
 
     async release(req, res, usernameParam) {

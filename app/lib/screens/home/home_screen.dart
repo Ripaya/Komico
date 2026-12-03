@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme/komico_theme.dart';
 import '../../modules/browser/browse_screen.dart';
+import '../../modules/browser/cloudflare_webview.dart';
 import '../../modules/fetcher/extension_source.dart';
 import '../../modules/fetcher/fetcher_providers.dart';
 import '../../modules/manager/deduplicator.dart';
@@ -65,48 +66,76 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _resumeReading(HistoryItem item) async {
-    final sources = await ref.read(activeSourcesProvider.future);
-    if (!mounted) return;
-    final source = sources.where((s) => s.id == item.sourceId).firstOrNull;
-    if (source == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Install or enable the source extension to resume this chapter.')),
-      );
-      return;
-    }
-    final chapters = await source.getChapters(item.seriesUrl);
-    if (!mounted) return;
-    final chapterIdx = chapters.indexWhere((c) => c.chapterUrl == item.chapterUrl);
-    final effectiveChapters = chapters.isNotEmpty
-        ? chapters
-        : [
-            ChapterItem(
-              chapterUrl: item.chapterUrl,
-              name: item.chapterTitle.isNotEmpty ? item.chapterTitle : 'Chapter ${item.chapterNumber}',
-              chapterNumber: item.chapterNumber,
-            ),
-          ];
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => KomicoReaderScreen(
-          source: source,
-          canonicalId: item.canonicalId,
-          seriesTitle: item.seriesTitle,
-          seriesUrl: item.seriesUrl,
-          coverUrl: item.coverUrl,
-          chapters: effectiveChapters,
-          initialChapterIndex: chapterIdx >= 0 ? chapterIdx : 0,
-          initialPageIndex: item.pageIndex,
+    try {
+      final sources = await ref.read(activeSourcesProvider.future);
+      if (!mounted) return;
+      final source = sources.where((s) => s.id == item.sourceId).firstOrNull;
+      if (source == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Install or enable the source extension to resume this chapter.')),
+        );
+        return;
+      }
+
+      List<ChapterItem> chapters;
+      try {
+        chapters = await source.getChapters(item.seriesUrl);
+      } on CloudflareChallengeSignal catch (cf) {
+        if (!mounted) return;
+        final solved = await CloudflareWebViewDialog.solve(
+          context,
+          targetUrl: cf.targetUrl,
+          mihonBridge: ref.read(mihonBridgeProvider),
+        );
+        if (!solved || !mounted) return;
+        chapters = await source.getChapters(item.seriesUrl);
+      }
+      if (!mounted) return;
+
+      final chapterIdx = chapters.indexWhere((c) => c.chapterUrl == item.chapterUrl);
+      final effectiveChapters = chapters.isNotEmpty
+          ? chapters
+          : [
+              ChapterItem(
+                chapterUrl: item.chapterUrl,
+                name: item.chapterTitle.isNotEmpty ? item.chapterTitle : 'Chapter ${item.chapterNumber}',
+                chapterNumber: item.chapterNumber,
+              ),
+            ];
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => KomicoReaderScreen(
+            source: source,
+            canonicalId: item.canonicalId,
+            seriesTitle: item.seriesTitle,
+            seriesUrl: item.seriesUrl,
+            coverUrl: item.coverUrl,
+            chapters: effectiveChapters,
+            initialChapterIndex: chapterIdx >= 0 ? chapterIdx : 0,
+            initialPageIndex: item.pageIndex,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not resume reading: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _openLibraryEntry(LibraryEntry entry) async {
     final sources = await ref.read(activeSourcesProvider.future);
     final source = sources.where((s) => s.id == entry.sourceId).firstOrNull;
-    if (source == null || !mounted) return;
+    if (!mounted) return;
+    if (source == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Install or enable the source extension to open this title.')),
+      );
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SeriesDetailScreen(
@@ -121,10 +150,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _openCanonicalGroup(CanonicalSeriesGroup group) async {
+    if (group.sources.isEmpty) return;
     final candidate = group.sources.first;
     final sources = await ref.read(activeSourcesProvider.future);
     final source = sources.where((s) => s.id == candidate.sourceId).firstOrNull;
-    if (source == null || !mounted) return;
+    if (!mounted) return;
+    if (source == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Install or enable the source extension to open this title.')),
+      );
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SeriesDetailScreen(
@@ -140,6 +176,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AsyncValue<List<ExtensionSource>>>(activeSourcesProvider, (prev, next) {
+      if (prev?.valueOrNull?.length != next.valueOrNull?.length && next.hasValue) {
+        _loadDiscovery();
+      }
+    });
+    ref.listen<Map<ContentFormat, FormatPreference>>(
+      komicoManagerProvider.select((s) => s.preferences.formats),
+      (prev, next) {
+        if (prev != null && prev != next) {
+          _loadDiscovery();
+        }
+      },
+    );
+
     final appState = ref.watch(komicoManagerProvider);
     final prefs = appState.preferences;
     final uiScale = prefs.uiScale;
@@ -322,7 +372,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ],
 
                   // 4. Popular Grid Header
-                  if (prefs.showPopular) ...[
+                  if (prefs.showPopular && _popularGroups.isNotEmpty) ...[
                     Text('Popular', style: Theme.of(context).textTheme.titleLarge),
                     const SizedBox(height: 12),
                   ],
@@ -572,25 +622,39 @@ class _FullLibraryScreenState extends ConsumerState<FullLibraryScreen> {
             ),
           ),
           Expanded(
-            child: GridView.builder(
-              padding: const EdgeInsets.all(20),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                childAspectRatio: 0.66,
-                crossAxisSpacing: 16,
-                mainAxisSpacing: 18,
-              ),
-              itemCount: items.length,
-              itemBuilder: (_, i) {
-                final entry = items[i];
-                return _SeriesPosterCard(
-                  title: entry.title,
-                  subtitle: entry.shelf,
-                  coverUrl: entry.coverUrl,
-                  onTap: () => widget.onOpenEntry(entry),
-                );
-              },
-            ),
+            child: items.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: GlassPanel(
+                        padding: const EdgeInsets.all(20),
+                        child: Text(
+                          'No titles in your $_shelf shelf yet.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                    ),
+                  )
+                : GridView.builder(
+                    padding: const EdgeInsets.all(20),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      childAspectRatio: 0.66,
+                      crossAxisSpacing: 16,
+                      mainAxisSpacing: 18,
+                    ),
+                    itemCount: items.length,
+                    itemBuilder: (_, i) {
+                      final entry = items[i];
+                      return _SeriesPosterCard(
+                        title: entry.title,
+                        subtitle: entry.shelf,
+                        coverUrl: entry.coverUrl,
+                        onTap: () => widget.onOpenEntry(entry),
+                      );
+                    },
+                  ),
           ),
         ],
       ),

@@ -11,8 +11,13 @@ export function loadConfig(env = process.env) {
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const parseIntSafe = (raw, fallback) => {
+    const parsed = Number.parseInt(String(raw ?? ''), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  };
+
   return {
-    port: Number.parseInt(env.PORT || '8787', 10) || 8787,
+    port: parseIntSafe(env.PORT, 3000),
     host: env.HOST || '0.0.0.0',
     dbPath: env.KOMICO_DB_PATH || path.join(repoRoot, 'service', 'data', 'komico-service.sqlite'),
     clipsChannelsPath:
@@ -32,7 +37,7 @@ export function loadConfig(env = process.env) {
     channelFallbackManifest: {
       alpha: {
         version: env.KOMICO_LATEST_ALPHA_VERSION || '1.0.0-alpha.1',
-        versionCode: Number.parseInt(env.KOMICO_LATEST_ALPHA_CODE || '10000', 10),
+        versionCode: parseIntSafe(env.KOMICO_LATEST_ALPHA_CODE, 10_000_001),
         downloadUrl: env.KOMICO_GITHUB_REPO
           ? `https://github.com/${env.KOMICO_GITHUB_REPO}/releases/tag/alpha`
           : null,
@@ -40,7 +45,7 @@ export function loadConfig(env = process.env) {
       },
       beta: {
         version: env.KOMICO_LATEST_BETA_VERSION || '1.0.0-beta.1',
-        versionCode: Number.parseInt(env.KOMICO_LATEST_BETA_CODE || '10001', 10),
+        versionCode: parseIntSafe(env.KOMICO_LATEST_BETA_CODE, 10_000_501),
         downloadUrl: env.KOMICO_GITHUB_REPO
           ? `https://github.com/${env.KOMICO_GITHUB_REPO}/releases`
           : null,
@@ -48,7 +53,7 @@ export function loadConfig(env = process.env) {
       },
       stable: {
         version: env.KOMICO_LATEST_STABLE_VERSION || '1.0.0',
-        versionCode: Number.parseInt(env.KOMICO_LATEST_STABLE_CODE || '10002', 10),
+        versionCode: parseIntSafe(env.KOMICO_LATEST_STABLE_CODE, 10_000_999),
         downloadUrl: env.KOMICO_GITHUB_REPO
           ? `https://github.com/${env.KOMICO_GITHUB_REPO}/releases/latest`
           : null,

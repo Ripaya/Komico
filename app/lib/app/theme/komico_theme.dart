@@ -54,42 +54,42 @@ ThemeData buildKomicoTheme({
     scaffoldBackgroundColor: KomicoPalette.canvas,
     canvasColor: KomicoPalette.canvas,
     splashFactory: InkSparkle.splashFactory,
-    textTheme: TextTheme(
+    textTheme: const TextTheme(
       displaySmall: TextStyle(
-        fontSize: 32 * uiScale,
+        fontSize: 32,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.6,
         color: KomicoPalette.textPrimary,
         height: 1.15,
       ),
       headlineMedium: TextStyle(
-        fontSize: 24 * uiScale,
+        fontSize: 24,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.3,
         color: KomicoPalette.textPrimary,
       ),
       titleLarge: TextStyle(
-        fontSize: 20 * uiScale,
+        fontSize: 20,
         fontWeight: FontWeight.w600,
         color: KomicoPalette.textPrimary,
       ),
       titleMedium: TextStyle(
-        fontSize: 16.5 * uiScale,
+        fontSize: 16.5,
         fontWeight: FontWeight.w600,
         color: KomicoPalette.textPrimary,
       ),
       bodyLarge: TextStyle(
-        fontSize: 16 * uiScale,
+        fontSize: 16,
         color: KomicoPalette.textPrimary,
         height: 1.45,
       ),
       bodyMedium: TextStyle(
-        fontSize: 14.5 * uiScale,
+        fontSize: 14.5,
         color: KomicoPalette.textSecondary,
         height: 1.4,
       ),
       labelLarge: TextStyle(
-        fontSize: 15 * uiScale,
+        fontSize: 15,
         fontWeight: FontWeight.w600,
         color: KomicoPalette.textPrimary,
       ),
@@ -218,7 +218,25 @@ class _KomicoAmbientBackgroundState extends State<KomicoAmbientBackground>
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(seconds: 14),
-  )..repeat(reverse: true);
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.showGlow) {
+      _controller.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant KomicoAmbientBackground oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.showGlow && !_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    } else if (!widget.showGlow && _controller.isAnimating) {
+      _controller.stop();
+    }
+  }
 
   @override
   void dispose() {

@@ -18,6 +18,10 @@ import 'cloudflare_webview.dart';
 /// straight into Browse Global Search with a prefilled query.
 final pendingGlobalSearchProvider = StateProvider<String?>((ref) => null);
 
+/// Shared sub-tab provider (0: Sources, 1: Extensions, 2: Repositories) so Settings
+/// can jump directly into Browse -> Repositories.
+final browseSubTabProvider = StateProvider<int>((ref) => 0);
+
 /// Tab 3: Browse (Section 8.5) — 3 Spacious Sub-Views: Sources, Extensions, Repositories.
 /// Never writes directly to cloud or local storage; all mutations pass through Manager.
 class BrowseScreen extends ConsumerStatefulWidget {
@@ -29,12 +33,13 @@ class BrowseScreen extends ConsumerStatefulWidget {
 
 class _BrowseScreenState extends ConsumerState<BrowseScreen> {
   final TextEditingController _searchController = TextEditingController();
-  int _subTab = 0; // 0: Sources, 1: Extensions, 2: Repositories
 
   bool _isSearching = false;
+  bool _hasSearched = false;
   List<CanonicalSeriesGroup> _searchResults = const [];
 
   bool _loadingExtensions = false;
+  final Set<String> _installingIds = <String>{};
   List<RepoExtensionEntry> _repoExtensions = const [];
   List<InstalledMihonDescriptor> _installedMihon = const [];
 
@@ -53,12 +58,16 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
   Future<void> _runGlobalSearch(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
-      setState(() => _searchResults = const []);
+      setState(() {
+        _hasSearched = false;
+        _searchResults = const [];
+      });
       return;
     }
+    ref.read(browseSubTabProvider.notifier).state = 0;
     setState(() {
-      _subTab = 0;
       _isSearching = true;
+      _hasSearched = true;
     });
     try {
       final sources = await ref.read(activeSourcesProvider.future);
@@ -67,6 +76,12 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
             sources: sources,
           );
       if (mounted) setState(() => _searchResults = results);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Search failed: $e')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isSearching = false);
     }
@@ -166,80 +181,95 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
     final nameCtrl = TextEditingController();
     final urlCtrl = TextEditingController();
     var repoType = 'mihon';
+    String? urlError;
 
-    final added = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            24,
-            20,
-            24,
-            MediaQuery.of(ctx).viewInsets.bottom + 28,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Add Repository', style: Theme.of(ctx).textTheme.headlineMedium),
-              const SizedBox(height: 16),
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(labelText: 'Repository Name', hintText: 'e.g. Community Repo'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: urlCtrl,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: 'Index URL (index.min.json)',
-                  hintText: 'https://example.org/index.min.json',
+    bool? added;
+    try {
+      added = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setSheetState) => Padding(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              20,
+              24,
+              MediaQuery.of(ctx).viewInsets.bottom + 28,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Add Repository', style: Theme.of(ctx).textTheme.headlineMedium),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Repository Name', hintText: 'e.g. Community Repo'),
                 ),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Text('Mihon APK'),
-                      selected: repoType == 'mihon',
-                      onSelected: (_) => setSheetState(() => repoType = 'mihon'),
-                    ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: urlCtrl,
+                  keyboardType: TextInputType.url,
+                  onChanged: (_) {
+                    if (urlError != null) setSheetState(() => urlError = null);
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'Index URL (index.min.json)',
+                    hintText: 'https://example.org/index.min.json',
+                    errorText: urlError,
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Text('Mangayomi'),
-                      selected: repoType == 'mangayomi',
-                      onSelected: (_) => setSheetState(() => repoType = 'mangayomi'),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Mihon APK'),
+                        selected: repoType == 'mihon',
+                        onSelected: (_) => setSheetState(() => repoType = 'mihon'),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                onPressed: () async {
-                  final rawUrl = urlCtrl.text.trim();
-                  if (!rawUrl.startsWith('https://')) return;
-                  final repo = RepositoryConfig(
-                    id: 'repo_${DateTime.now().millisecondsSinceEpoch}',
-                    name: nameCtrl.text.trim().isEmpty ? Uri.parse(rawUrl).host : nameCtrl.text.trim(),
-                    indexUrl: rawUrl,
-                    repoType: repoType,
-                    enabled: true,
-                    lastRefreshedAt: DateTime.now().toUtc(),
-                  );
-                  await ref.read(komicoManagerProvider.notifier).addOrUpdateRepository(repo);
-                  if (ctx.mounted) Navigator.of(ctx).pop(true);
-                },
-                child: const Text('Add Repository'),
-              ),
-            ],
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Mangayomi'),
+                        selected: repoType == 'mangayomi',
+                        onSelected: (_) => setSheetState(() => repoType = 'mangayomi'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton(
+                  onPressed: () async {
+                    final rawUrl = urlCtrl.text.trim();
+                    final parsed = Uri.tryParse(rawUrl);
+                    if (parsed == null || parsed.scheme != 'https' || parsed.host.isEmpty) {
+                      setSheetState(() => urlError = 'Enter a valid https:// repository index URL.');
+                      return;
+                    }
+                    final repo = RepositoryConfig(
+                      id: 'repo_${DateTime.now().millisecondsSinceEpoch}',
+                      name: nameCtrl.text.trim().isEmpty ? parsed.host : nameCtrl.text.trim(),
+                      indexUrl: rawUrl,
+                      repoType: repoType,
+                      enabled: true,
+                      lastRefreshedAt: DateTime.now().toUtc(),
+                    );
+                    await ref.read(komicoManagerProvider.notifier).addOrUpdateRepository(repo);
+                    if (ctx.mounted) Navigator.of(ctx).pop(true);
+                  },
+                  child: const Text('Add Repository'),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
-    );
+      );
+    } finally {
+      nameCtrl.dispose();
+      urlCtrl.dispose();
+    }
 
     if (added == true) {
       await _loadExtensionCatalog();
@@ -257,6 +287,7 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
       });
     }
 
+    final subTab = ref.watch(browseSubTabProvider);
     final uiScale = ref.watch(uiScaleProvider);
     final spacing = KomicoSpacing(uiScale);
     final accent = Color(ref.watch(komicoManagerProvider.select((s) => s.preferences.accentColorValue)));
@@ -287,21 +318,21 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                   children: [
                     _SubTabButton(
                       label: 'Sources',
-                      selected: _subTab == 0,
+                      selected: subTab == 0,
                       accent: accent,
-                      onTap: () => setState(() => _subTab = 0),
+                      onTap: () => ref.read(browseSubTabProvider.notifier).state = 0,
                     ),
                     _SubTabButton(
                       label: 'Extensions',
-                      selected: _subTab == 1,
+                      selected: subTab == 1,
                       accent: accent,
-                      onTap: () => setState(() => _subTab = 1),
+                      onTap: () => ref.read(browseSubTabProvider.notifier).state = 1,
                     ),
                     _SubTabButton(
                       label: 'Repositories',
-                      selected: _subTab == 2,
+                      selected: subTab == 2,
                       accent: accent,
-                      onTap: () => setState(() => _subTab = 2),
+                      onTap: () => ref.read(browseSubTabProvider.notifier).state = 2,
                     ),
                   ],
                 ),
@@ -311,9 +342,9 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
 
           const SliverToBoxAdapter(child: SizedBox(height: 20)),
 
-          if (_subTab == 0) ..._buildSourcesSlivers(spacing, accent),
-          if (_subTab == 1) ..._buildExtensionsSlivers(spacing, accent),
-          if (_subTab == 2) ..._buildRepositoriesSlivers(spacing, accent),
+          if (subTab == 0) ..._buildSourcesSlivers(spacing, accent),
+          if (subTab == 1) ..._buildExtensionsSlivers(spacing, accent),
+          if (subTab == 2) ..._buildRepositoriesSlivers(spacing, accent),
 
           const SliverToBoxAdapter(child: SizedBox(height: 112)),
         ],
@@ -332,6 +363,16 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
           child: TextField(
             controller: _searchController,
             textInputAction: TextInputAction.search,
+            onChanged: (value) {
+              if (value.trim().isEmpty && _hasSearched) {
+                setState(() {
+                  _hasSearched = false;
+                  _searchResults = const [];
+                });
+              } else {
+                setState(() {});
+              }
+            },
             onSubmitted: _runGlobalSearch,
             decoration: InputDecoration(
               hintText: 'Global search across all enabled sources…',
@@ -341,7 +382,10 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                       icon: const Icon(Icons.close_rounded),
                       onPressed: () {
                         _searchController.clear();
-                        setState(() => _searchResults = const []);
+                        setState(() {
+                          _hasSearched = false;
+                          _searchResults = const [];
+                        });
                       },
                     )
                   : null,
@@ -357,6 +401,37 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
           child: Padding(
             padding: EdgeInsets.all(32),
             child: Center(child: CircularProgressIndicator()),
+          ),
+        )
+      else if (_hasSearched && _searchResults.isEmpty)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: spacing.horizontalPadding),
+            child: GlassPanel(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('No results found', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 6),
+                  Text(
+                    'No titles matched "${_searchController.text.trim()}" across your enabled sources.',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() {
+                        _hasSearched = false;
+                        _searchResults = const [];
+                      });
+                    },
+                    child: const Text('Clear Search'),
+                  ),
+                ],
+              ),
+            ),
           ),
         )
       else if (_searchResults.isNotEmpty) ...[
@@ -618,6 +693,9 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
   }
 
   Widget _buildInstallableRow(RepoExtensionEntry entry, {required String buttonLabel, required Color accent}) {
+    final installKey = '${entry.repoId}:${entry.pkgName}';
+    final isInstalling = _installingIds.contains(installKey);
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: GlassPanel(
@@ -636,17 +714,42 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(minimumSize: const Size(88, 48), backgroundColor: accent),
-              onPressed: () async {
-                final fetcher = ref.read(fetcherEngineProvider);
-                if (entry.repoType == 'mihon') {
-                  await fetcher.installMihonExtension(entry);
-                } else {
-                  final script = await fetcher.downloadMangayomiScript(entry);
-                  await ref.read(komicoManagerProvider.notifier).installScriptExtension(script);
-                }
-                await _loadExtensionCatalog();
-              },
-              child: Text(buttonLabel),
+              onPressed: isInstalling
+                  ? null
+                  : () async {
+                      setState(() => _installingIds.add(installKey));
+                      try {
+                        final fetcher = ref.read(fetcherEngineProvider);
+                        if (entry.repoType == 'mihon') {
+                          await fetcher.installMihonExtension(entry);
+                        } else {
+                          final script = await fetcher.downloadMangayomiScript(entry);
+                          await ref.read(komicoManagerProvider.notifier).installScriptExtension(script);
+                        }
+                        ref.invalidate(activeSourcesProvider);
+                        await _loadExtensionCatalog();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('${entry.name} installed.')),
+                          );
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Install failed for ${entry.name}: $e')),
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => _installingIds.remove(installKey));
+                      }
+                    },
+              child: isInstalling
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : Text(buttonLabel),
             ),
           ],
         ),
@@ -812,22 +915,25 @@ class SourceCatalogScreen extends ConsumerStatefulWidget {
 
 class _SourceCatalogScreenState extends ConsumerState<SourceCatalogScreen> {
   bool _loading = true;
+  bool _showLatest = false;
   String? _error;
   List<SeriesItem> _items = const [];
 
   @override
   void initState() {
     super.initState();
-    _loadPopular();
+    _loadCatalog();
   }
 
-  Future<void> _loadPopular() async {
+  Future<void> _loadCatalog() async {
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final raw = await widget.source.getPopular(1);
+      final raw = _showLatest
+          ? await widget.source.getLatest(1)
+          : await widget.source.getPopular(1);
       if (mounted) setState(() => _items = raw);
     } on CloudflareChallengeSignal catch (cf) {
       if (!mounted) return;
@@ -837,10 +943,10 @@ class _SourceCatalogScreenState extends ConsumerState<SourceCatalogScreen> {
         mihonBridge: ref.read(mihonBridgeProvider),
       );
       if (solved && mounted) {
-        await _loadPopular();
+        await _loadCatalog();
         return;
       }
-      setState(() => _error = 'Cloudflare verification cancelled.');
+      if (mounted) setState(() => _error = 'Cloudflare verification cancelled.');
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -856,6 +962,17 @@ class _SourceCatalogScreenState extends ConsumerState<SourceCatalogScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         title: Text(widget.source.name),
+        actions: [
+          TextButton(
+            onPressed: _loading
+                ? null
+                : () {
+                    setState(() => _showLatest = !_showLatest);
+                    _loadCatalog();
+                  },
+            child: Text(_showLatest ? 'Latest' : 'Popular'),
+          ),
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -868,64 +985,90 @@ class _SourceCatalogScreenState extends ConsumerState<SourceCatalogScreen> {
                       children: [
                         Text(_error!, textAlign: TextAlign.center),
                         const SizedBox(height: 16),
-                        ElevatedButton(onPressed: _loadPopular, child: const Text('Retry')),
+                        ElevatedButton(onPressed: _loadCatalog, child: const Text('Retry')),
                       ],
                     ),
                   ),
                 )
-              : GridView.builder(
-                  padding: const EdgeInsets.all(20),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    childAspectRatio: 0.66,
-                    crossAxisSpacing: 16,
-                    mainAxisSpacing: 18,
-                  ),
-                  itemCount: _items.length,
-                  itemBuilder: (context, index) {
-                    final item = _items[index];
-                    final canonicalId = SeriesDeduplicator.computeCanonicalId(
-                      SeriesDeduplicator.normalizeTitle(item.title),
-                    );
-                    return GlassPanel(
-                      padding: EdgeInsets.zero,
-                      borderRadius: 16,
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => SeriesDetailScreen(
-                            source: widget.source,
-                            canonicalId: canonicalId,
-                            seriesUrl: item.seriesUrl,
-                            initialTitle: item.title,
-                            initialCoverUrl: item.coverUrl,
+              : _items.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: GlassPanel(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text('No titles available', style: Theme.of(context).textTheme.titleMedium),
+                              const SizedBox(height: 8),
+                              Text(
+                                'This source returned no items for ${_showLatest ? 'Latest' : 'Popular'}.',
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                              const SizedBox(height: 14),
+                              ElevatedButton(onPressed: _loadCatalog, child: const Text('Refresh')),
+                            ],
                           ),
                         ),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: item.coverUrl != null && item.coverUrl!.startsWith('http')
-                                ? CachedNetworkImage(imageUrl: item.coverUrl!, fit: BoxFit.cover)
-                                : Container(
-                                    color: Colors.white10,
-                                    child: const Icon(Icons.menu_book_rounded, size: 36),
-                                  ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.all(10),
-                            child: Text(
-                              item.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleMedium,
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _loadCatalog,
+                      child: GridView.builder(
+                        padding: const EdgeInsets.all(20),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          childAspectRatio: 0.66,
+                          crossAxisSpacing: 16,
+                          mainAxisSpacing: 18,
+                        ),
+                        itemCount: _items.length,
+                        itemBuilder: (context, index) {
+                          final item = _items[index];
+                          final canonicalId = SeriesDeduplicator.computeCanonicalId(
+                            SeriesDeduplicator.normalizeTitle(item.title),
+                          );
+                          return GlassPanel(
+                            padding: EdgeInsets.zero,
+                            borderRadius: 16,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => SeriesDetailScreen(
+                                  source: widget.source,
+                                  canonicalId: canonicalId,
+                                  seriesUrl: item.seriesUrl,
+                                  initialTitle: item.title,
+                                  initialCoverUrl: item.coverUrl,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(
+                                  child: item.coverUrl != null && item.coverUrl!.startsWith('http')
+                                      ? CachedNetworkImage(imageUrl: item.coverUrl!, fit: BoxFit.cover)
+                                      : Container(
+                                          color: Colors.white10,
+                                          child: const Icon(Icons.menu_book_rounded, size: 36),
+                                        ),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.all(10),
+                                  child: Text(
+                                    item.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.titleMedium,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
-                    );
-                  },
-                ),
+                    ),
     );
   }
 }

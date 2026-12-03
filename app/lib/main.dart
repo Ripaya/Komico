@@ -24,7 +24,7 @@ Future<void> main() async {
         options.environment = buildConfig.channel.name;
         options.release = 'ripe.komico@${buildConfig.versionName}+${buildConfig.versionCode}';
         // Respect opt-in consent: crash events are only sent when explicitly enabled in Manager.
-        options.beforeSend = (event, hint) => event;
+        options.beforeSend = (event, hint) => KomicoTelemetryGate.enabled ? event : null;
       },
       appRunner: () => runApp(const ProviderScope(child: KomicoApp())),
     );
@@ -52,16 +52,17 @@ class _KomicoAppState extends ConsumerState<KomicoApp> {
     Widget home;
     if (!_splashCompleted || !appState.initialized) {
       home = KomicoSplashScreen(
+        key: const ValueKey('komico_splash'),
         onCompleted: () {
           if (mounted) setState(() => _splashCompleted = true);
         },
       );
     } else if (appState.authProvider == AuthProviderType.none) {
-      home = const LoginScreen();
+      home = const LoginScreen(key: ValueKey('komico_login'));
     } else if (!appState.onboardingCompleted) {
-      home = const OnboardingFlowScreen();
+      home = const OnboardingFlowScreen(key: ValueKey('komico_onboarding'));
     } else {
-      home = const KomicoShell();
+      home = const KomicoShell(key: ValueKey('komico_shell'));
     }
 
     return MaterialApp(
@@ -72,7 +73,7 @@ class _KomicoAppState extends ConsumerState<KomicoApp> {
         final mq = MediaQuery.of(context);
         return MediaQuery(
           data: mq.copyWith(
-            textScaler: TextScaler.linear(prefs.uiScale),
+            textScaler: TextScaler.linear(prefs.uiScale.clamp(0.85, 1.5)),
           ),
           child: child ?? const SizedBox.shrink(),
         );

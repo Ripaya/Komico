@@ -66,21 +66,30 @@ object MihonSerializer {
         return gson.toJson(mapped)
     }
 
-    fun serializePages(result: Any?): String {
+    fun serializePages(
+        result: Any?,
+        headers: Map<String, String> = emptyMap(),
+        resolvedImageUrls: Map<Int, String> = emptyMap(),
+    ): String {
         val list = (result as? Iterable<*>) ?: return "[]"
         val mapped = list.filterNotNull().mapIndexed { idx, item ->
             if (item is Page) {
-                mapOf(
-                    "index" to item.index,
-                    "url" to item.url,
-                    "imageUrl" to item.imageUrl,
-                )
+                val imageUrl = resolvedImageUrls[idx]?.takeIf { it.isNotBlank() } ?: item.imageUrl
+                buildMap<String, Any?> {
+                    put("index", item.index)
+                    put("url", item.url)
+                    put("imageUrl", imageUrl)
+                    if (headers.isNotEmpty()) put("headers", headers)
+                }
             } else {
-                mapOf(
-                    "index" to ((readProperty(item, "index") as? Number)?.toInt() ?: idx),
-                    "url" to (readProperty(item, "url")?.toString() ?: ""),
-                    "imageUrl" to readProperty(item, "imageUrl")?.toString(),
-                )
+                val imageUrl = resolvedImageUrls[idx]?.takeIf { it.isNotBlank() }
+                    ?: readProperty(item, "imageUrl")?.toString()
+                buildMap<String, Any?> {
+                    put("index", (readProperty(item, "index") as? Number)?.toInt() ?: idx)
+                    put("url", readProperty(item, "url")?.toString() ?: "")
+                    put("imageUrl", imageUrl)
+                    if (headers.isNotEmpty()) put("headers", headers)
+                }
             }
         }
         return gson.toJson(mapped)

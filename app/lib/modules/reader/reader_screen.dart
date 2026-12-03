@@ -49,8 +49,10 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
   static const EventChannel _volumeKeyChannel = EventChannel('ripe.komico/volume_keys');
   static const MethodChannel _deviceControlsChannel = MethodChannel('ripe.komico/device_controls');
 
-  late int _chapterIndex = widget.initialChapterIndex.clamp(0, widget.chapters.length - 1);
-  late int _currentPage = widget.initialPageIndex;
+  late int _chapterIndex = widget.chapters.isEmpty
+      ? 0
+      : widget.initialChapterIndex.clamp(0, widget.chapters.length - 1);
+  late int _currentPage = widget.initialPageIndex < 0 ? 0 : widget.initialPageIndex;
 
   List<PageImage> _pages = const [];
   bool _loading = true;
@@ -69,9 +71,31 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
   final ScrollController _verticalScroll = ScrollController();
   late PageController _pageController;
   Timer? _autoScrollTimer;
+  Timer? _progressDebounce;
   StreamSubscription<dynamic>? _volumeKeySub;
+  int _chapterLoadToken = 0;
 
-  ChapterItem get _chapter => widget.chapters[_chapterIndex];
+  ChapterItem? get _chapter =>
+      widget.chapters.isEmpty ? null : widget.chapters[_chapterIndex];
+
+  bool get _isDescendingChapters =>
+      widget.chapters.length >= 2 &&
+      widget.chapters.first.chapterNumber > widget.chapters.last.chapterNumber;
+
+  int? get _nextChapterIndex {
+    if (widget.chapters.isEmpty) return null;
+    final idx = _isDescendingChapters ? _chapterIndex - 1 : _chapterIndex + 1;
+    return (idx >= 0 && idx < widget.chapters.length) ? idx : null;
+  }
+
+  int? get _previousChapterIndex {
+    if (widget.chapters.isEmpty) return null;
+    final idx = _isDescendingChapters ? _chapterIndex + 1 : _chapterIndex - 1;
+    return (idx >= 0 && idx < widget.chapters.length) ? idx : null;
+  }
+
+  int _pageControllerIndexFor(int page) =>
+      _layout == ReadingLayout.doublePageSpread ? page ~/ 2 : page;
 
   @override
   void initState() {
@@ -84,33 +108,81 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
     _warmNight = defaults.warmNightFilter;
     _brightnessOverride = defaults.brightnessOverride;
     _autoScrollSpeed = defaults.autoScrollSpeed;
-    _pageController = PageController(initialPage: _currentPage);
+    _pageController = PageController(initialPage: _pageControllerIndexFor(_currentPage));
 
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _bindVolumeKeys(defaults.volumeKeysEnabled);
-    _loadChapter(_chapterIndex, targetPage: widget.initialPageIndex);
+
+    if (widget.chapters.isEmpty) {
+      _loading = false;
+      _error = 'No chapters available for this series.';
+    } else {
+      _loadChapter(_chapterIndex, targetPage: _currentPage);
+    }
   }
 
   void _bindVolumeKeys(bool enabled) {
     if (!enabled) return;
     try {
       _deviceControlsChannel.invokeMethod<bool>('setVolumeKeyIntercept', {'enabled': true});
-      _volumeKeySub = _volumeKeyChannel.receiveBroadcastStream().listen((event) {
-        if (event == 'down') {
-          _advancePage();
-        } else if (event == 'up') {
-          _rewindPage();
-        }
-      });
+      _volumeKeySub = _volumeKeyChannel.receiveBroadcastStream().listen(
+        (event) {
+          if (!mounted) return;
+          if (event == 'down') {
+            _advancePage();
+          } else if (event == 'up') {
+            _rewindPage();
+          }
+        },
+        onError: (_) {},
+      );
     } catch (_) {}
   }
 
+  void _stopAutoScroll() {
+    _autoScrollTimer?.cancel();
+    _autoScrollTimer = null;
+    if (_autoScrollActive && mounted) {
+      setState(() => _autoScrollActive = false);
+    } else {
+      _autoScrollActive = false;
+    }
+  }
+
+  void _setLayout(ReadingLayout next) {
+    if (_layout == next) return;
+    if (next != ReadingLayout.verticalScroll) {
+      _stopAutoScroll();
+    }
+    setState(() => _layout = next);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pages.isEmpty) return;
+      if (_layout == ReadingLayout.verticalScroll) {
+        if (_verticalScroll.hasClients && _pages.length > 1) {
+          final ratio = _currentPage / (_pages.length - 1);
+          _verticalScroll.jumpTo(
+            (ratio * _verticalScroll.position.maxScrollExtent)
+                .clamp(0.0, _verticalScroll.position.maxScrollExtent),
+          );
+        }
+      } else if (_pageController.hasClients) {
+        _pageController.jumpToPage(_pageControllerIndexFor(_currentPage));
+      }
+    });
+  }
+
   Future<void> _loadChapter(int chapterIdx, {int targetPage = 0}) async {
+    if (widget.chapters.isEmpty || chapterIdx < 0 || chapterIdx >= widget.chapters.length) {
+      return;
+    }
+    _stopAutoScroll();
+    final loadToken = ++_chapterLoadToken;
+
     setState(() {
       _chapterIndex = chapterIdx;
       _loading = true;
       _error = null;
-      _currentPage = targetPage;
+      _currentPage = targetPage < 0 ? 0 : targetPage;
     });
 
     try {
@@ -130,16 +202,30 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
         downloadedDirPath: offlineTask?.localDir,
       );
 
-      if (!mounted) return;
+      if (!mounted || loadToken != _chapterLoadToken) return;
+      final clampedPage = cachedPages.isEmpty
+          ? 0
+          : targetPage.clamp(0, cachedPages.length - 1);
       setState(() {
         _pages = cachedPages;
-        _currentPage = targetPage.clamp(0, (cachedPages.length - 1).clamp(0, 9999));
+        _currentPage = clampedPage;
         _loading = false;
       });
 
-      if (_pageController.hasClients && _pages.isNotEmpty) {
-        _pageController.jumpToPage(_currentPage);
-      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || loadToken != _chapterLoadToken || _pages.isEmpty) return;
+        if (_layout == ReadingLayout.verticalScroll) {
+          if (_verticalScroll.hasClients) {
+            final ratio = _pages.length > 1 ? clampedPage / (_pages.length - 1) : 0.0;
+            _verticalScroll.jumpTo(
+              (ratio * _verticalScroll.position.maxScrollExtent)
+                  .clamp(0.0, _verticalScroll.position.maxScrollExtent),
+            );
+          }
+        } else if (_pageController.hasClients) {
+          _pageController.jumpToPage(_pageControllerIndexFor(clampedPage));
+        }
+      });
 
       _persistProgress();
 
@@ -154,7 +240,7 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
         ),
       );
     } catch (e) {
-      if (mounted) {
+      if (mounted && loadToken == _chapterLoadToken) {
         setState(() {
           _loading = false;
           _error = 'Failed to prepare chapter pages: $e';
@@ -164,24 +250,39 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
   }
 
   void _persistProgress() {
+    final chapter = _chapter;
+    if (chapter == null) return;
     ref.read(komicoManagerProvider.notifier).recordReadingProgress(
           HistoryItem(
             canonicalId: widget.canonicalId,
             sourceId: widget.source.id,
-            chapterUrl: _chapter.chapterUrl,
-            chapterNumber: _chapter.chapterNumber,
+            chapterUrl: chapter.chapterUrl,
+            chapterNumber: chapter.chapterNumber,
             pageIndex: _currentPage,
             totalPages: _pages.isEmpty ? 1 : _pages.length,
             seriesTitle: widget.seriesTitle,
             seriesUrl: widget.seriesUrl,
-            chapterTitle: _chapter.name,
+            chapterTitle: chapter.name,
             coverUrl: widget.coverUrl,
             updatedAt: DateTime.now().toUtc(),
           ),
         );
   }
 
+  void _scheduleProgressPersist() {
+    _progressDebounce?.cancel();
+    _progressDebounce = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) _persistProgress();
+    });
+  }
+
   void _toggleAutoScroll() {
+    if (_layout != ReadingLayout.verticalScroll) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Auto-scroll is available in Vertical Scroll layout.')),
+      );
+      return;
+    }
     setState(() => _autoScrollActive = !_autoScrollActive);
     _autoScrollTimer?.cancel();
     if (!_autoScrollActive) return;
@@ -193,9 +294,10 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
         if (nextOffset < _verticalScroll.position.maxScrollExtent) {
           _verticalScroll.jumpTo(nextOffset);
         } else {
-          setState(() => _autoScrollActive = false);
-          _autoScrollTimer?.cancel();
+          _stopAutoScroll();
         }
+      } else {
+        _stopAutoScroll();
       }
     });
   }
@@ -249,8 +351,8 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
     final next = _currentPage + step;
     if (next < _pages.length) {
       _jumpToPage(next);
-    } else if (_chapterIndex + 1 < widget.chapters.length) {
-      _loadChapter(_chapterIndex + 1);
+    } else if (_nextChapterIndex != null) {
+      _loadChapter(_nextChapterIndex!);
     }
   }
 
@@ -269,18 +371,26 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
     final prev = _currentPage - step;
     if (prev >= 0) {
       _jumpToPage(prev);
-    } else if (_chapterIndex > 0) {
-      _loadChapter(_chapterIndex - 1);
+    } else if (_previousChapterIndex != null) {
+      _loadChapter(_previousChapterIndex!);
     }
   }
 
   void _jumpToPage(int page) {
-    final clamped = page.clamp(0, (_pages.length - 1).clamp(0, 9999));
+    if (_pages.isEmpty) return;
+    final clamped = page.clamp(0, _pages.length - 1);
     setState(() => _currentPage = clamped);
-    if (_pageController.hasClients) {
-      final pageIndex = _layout == ReadingLayout.doublePageSpread ? clamped ~/ 2 : clamped;
+    if (_layout == ReadingLayout.verticalScroll) {
+      if (_verticalScroll.hasClients && _pages.length > 1) {
+        final ratio = clamped / (_pages.length - 1);
+        _verticalScroll.jumpTo(
+          (ratio * _verticalScroll.position.maxScrollExtent)
+              .clamp(0.0, _verticalScroll.position.maxScrollExtent),
+        );
+      }
+    } else if (_pageController.hasClients) {
       _pageController.animateToPage(
-        pageIndex,
+        _pageControllerIndexFor(clamped),
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeOut,
       );
@@ -311,7 +421,7 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
                       label: Text(l.label),
                       selected: _layout == l,
                       onSelected: (_) {
-                        setState(() => _layout = l);
+                        _setLayout(l);
                         setSheetState(() {});
                       },
                     );
@@ -389,6 +499,7 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
   @override
   void dispose() {
     _autoScrollTimer?.cancel();
+    _progressDebounce?.cancel();
     _volumeKeySub?.cancel();
     try {
       _deviceControlsChannel.invokeMethod<bool>('setVolumeKeyIntercept', {'enabled': false});
@@ -418,7 +529,27 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
                     ? Center(
                         child: Padding(
                           padding: const EdgeInsets.all(24),
-                          child: Text(_error!, textAlign: TextAlign.center),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(_error!, textAlign: TextAlign.center),
+                              const SizedBox(height: 16),
+                              Wrap(
+                                spacing: 12,
+                                children: [
+                                  if (widget.chapters.isNotEmpty)
+                                    ElevatedButton(
+                                      onPressed: () => _loadChapter(_chapterIndex, targetPage: _currentPage),
+                                      child: const Text('Retry'),
+                                    ),
+                                  OutlinedButton(
+                                    onPressed: () => Navigator.of(context).pop(),
+                                    child: const Text('Go Back'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       )
                     : _buildReaderCanvas(),
@@ -433,51 +564,61 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
             ),
 
           // Minimal Translucent Top HUD
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 200),
-            top: _hudVisible ? 0 : -110,
+          Positioned(
+            top: 0,
             left: 0,
             right: 0,
-            child: ClipRRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                child: Container(
-                  color: KomicoPalette.canvas.withValues(alpha: 0.72),
-                  padding: EdgeInsets.fromLTRB(
-                    12,
-                    MediaQuery.of(context).padding.top + 8,
-                    16,
-                    12,
-                  ),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.arrow_back_rounded),
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+            child: IgnorePointer(
+              ignoring: !_hudVisible,
+              child: AnimatedSlide(
+                duration: const Duration(milliseconds: 200),
+                offset: _hudVisible ? Offset.zero : const Offset(0, -1),
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 180),
+                  opacity: _hudVisible ? 1.0 : 0.0,
+                  child: ClipRRect(
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                      child: Container(
+                        color: KomicoPalette.canvas.withValues(alpha: 0.72),
+                        padding: EdgeInsets.fromLTRB(
+                          12,
+                          MediaQuery.of(context).padding.top + 8,
+                          16,
+                          12,
+                        ),
+                        child: Row(
                           children: [
-                            Text(
-                              widget.seriesTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleMedium,
+                            IconButton(
+                              icon: const Icon(Icons.arrow_back_rounded),
+                              onPressed: () => Navigator.of(context).pop(),
                             ),
-                            Text(
-                              '${_chapter.name} • ${_pages.isEmpty ? 0 : _currentPage + 1}/${_pages.length}',
-                              style: Theme.of(context).textTheme.bodyMedium,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    widget.seriesTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.titleMedium,
+                                  ),
+                                  Text(
+                                    '${_chapter?.name ?? 'No Chapter'} • ${_pages.isEmpty ? 0 : _currentPage + 1}/${_pages.length}',
+                                    style: Theme.of(context).textTheme.bodyMedium,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: _autoScrollActive ? 'Pause auto-scroll' : 'Start auto-scroll',
+                              icon: Icon(_autoScrollActive ? Icons.pause_circle_rounded : Icons.slow_motion_video_rounded),
+                              onPressed: _toggleAutoScroll,
                             ),
                           ],
                         ),
                       ),
-                      IconButton(
-                        tooltip: _autoScrollActive ? 'Pause auto-scroll' : 'Start auto-scroll',
-                        icon: Icon(_autoScrollActive ? Icons.pause_circle_rounded : Icons.slow_motion_video_rounded),
-                        onPressed: _toggleAutoScroll,
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -485,82 +626,94 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
           ),
 
           // Minimal Translucent Bottom HUD
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 200),
-            bottom: _hudVisible ? 0 : -170,
+          Positioned(
+            bottom: 0,
             left: 0,
             right: 0,
-            child: ClipRRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                child: Container(
-                  color: KomicoPalette.canvas.withValues(alpha: 0.78),
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    12,
-                    16,
-                    MediaQuery.of(context).padding.bottom + 14,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_pages.length > 1)
-                        Row(
+            child: IgnorePointer(
+              ignoring: !_hudVisible,
+              child: AnimatedSlide(
+                duration: const Duration(milliseconds: 200),
+                offset: _hudVisible ? Offset.zero : const Offset(0, 1),
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 180),
+                  opacity: _hudVisible ? 1.0 : 0.0,
+                  child: ClipRRect(
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                      child: Container(
+                        color: KomicoPalette.canvas.withValues(alpha: 0.78),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          12,
+                          16,
+                          MediaQuery.of(context).padding.bottom + 14,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text('${_currentPage + 1}', style: Theme.of(context).textTheme.bodyMedium),
-                            Expanded(
-                              child: Slider(
-                                value: _currentPage.toDouble().clamp(0, (_pages.length - 1).toDouble()),
-                                min: 0,
-                                max: (_pages.length - 1).toDouble(),
-                                activeColor: accent,
-                                onChanged: (v) => _jumpToPage(v.round()),
+                            if (_pages.length > 1)
+                              Row(
+                                children: [
+                                  Text('${_currentPage + 1}', style: Theme.of(context).textTheme.bodyMedium),
+                                  Expanded(
+                                    child: Slider(
+                                      value: _currentPage.toDouble().clamp(0, (_pages.length - 1).toDouble()),
+                                      min: 0,
+                                      max: (_pages.length - 1).toDouble(),
+                                      activeColor: accent,
+                                      onChanged: (v) => _jumpToPage(v.round()),
+                                    ),
+                                  ),
+                                  Text('${_pages.length}', style: Theme.of(context).textTheme.bodyMedium),
+                                ],
                               ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceAround,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Previous chapter',
+                                  onPressed: _previousChapterIndex != null
+                                      ? () => _loadChapter(_previousChapterIndex!)
+                                      : null,
+                                  icon: const Icon(Icons.skip_previous_rounded),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () {
+                                    final layouts = ReadingLayout.values;
+                                    final next = layouts[(layouts.indexOf(_layout) + 1) % layouts.length];
+                                    _setLayout(next);
+                                  },
+                                  icon: const Icon(Icons.view_carousel_rounded, size: 20),
+                                  label: Text(_layout.label),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () {
+                                    final vals = UpscalerQuality.values;
+                                    final next = vals[(vals.indexOf(_upscaler) + 1) % vals.length];
+                                    setState(() => _upscaler = next);
+                                  },
+                                  icon: const Icon(Icons.auto_fix_high_rounded, size: 20),
+                                  label: Text(_upscaler.label),
+                                ),
+                                IconButton(
+                                  tooltip: 'Quick reader settings',
+                                  onPressed: _openQuickSettingsSheet,
+                                  icon: const Icon(Icons.tune_rounded),
+                                ),
+                                IconButton(
+                                  tooltip: 'Next chapter',
+                                  onPressed: _nextChapterIndex != null
+                                      ? () => _loadChapter(_nextChapterIndex!)
+                                      : null,
+                                  icon: const Icon(Icons.skip_next_rounded),
+                                ),
+                              ],
                             ),
-                            Text('${_pages.length}', style: Theme.of(context).textTheme.bodyMedium),
                           ],
                         ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          IconButton(
-                            tooltip: 'Previous chapter',
-                            onPressed: _chapterIndex > 0 ? () => _loadChapter(_chapterIndex - 1) : null,
-                            icon: const Icon(Icons.skip_previous_rounded),
-                          ),
-                          TextButton.icon(
-                            onPressed: () {
-                              final layouts = ReadingLayout.values;
-                              final next = layouts[(layouts.indexOf(_layout) + 1) % layouts.length];
-                              setState(() => _layout = next);
-                            },
-                            icon: const Icon(Icons.view_carousel_rounded, size: 20),
-                            label: Text(_layout.label),
-                          ),
-                          TextButton.icon(
-                            onPressed: () {
-                              final vals = UpscalerQuality.values;
-                              final next = vals[(vals.indexOf(_upscaler) + 1) % vals.length];
-                              setState(() => _upscaler = next);
-                            },
-                            icon: const Icon(Icons.auto_fix_high_rounded, size: 20),
-                            label: Text(_upscaler.label),
-                          ),
-                          IconButton(
-                            tooltip: 'Quick reader settings',
-                            onPressed: _openQuickSettingsSheet,
-                            icon: const Icon(Icons.tune_rounded),
-                          ),
-                          IconButton(
-                            tooltip: 'Next chapter',
-                            onPressed: _chapterIndex + 1 < widget.chapters.length
-                                ? () => _loadChapter(_chapterIndex + 1)
-                                : null,
-                            icon: const Icon(Icons.skip_next_rounded),
-                          ),
-                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -584,8 +737,8 @@ class _KomicoReaderScreenState extends ConsumerState<KomicoReaderScreen> {
             final ratio = _verticalScroll.offset / _verticalScroll.position.maxScrollExtent;
             final estimatedPage = (ratio * (_pages.length - 1)).round().clamp(0, _pages.length - 1);
             if (estimatedPage != _currentPage) {
-              _currentPage = estimatedPage;
-              _persistProgress();
+              setState(() => _currentPage = estimatedPage);
+              _scheduleProgressPersist();
             }
           }
           return false;

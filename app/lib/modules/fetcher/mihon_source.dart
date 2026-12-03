@@ -229,10 +229,15 @@ class MihonExtensionSource implements ExtensionSource {
     );
     final list = jsonDecode(raw) as List<dynamic>;
     return list.whereType<Map<String, dynamic>>().map((m) {
+      final rawHeaders = m['headers'];
+      final headers = rawHeaders is Map
+          ? rawHeaders.map((k, v) => MapEntry(k.toString(), v.toString()))
+          : const <String, String>{};
       return PageImage(
         index: (m['index'] as num?)?.toInt() ?? 0,
         pageUrl: (m['url'] ?? '').toString(),
         imageUrl: m['imageUrl'] as String?,
+        headers: headers,
       );
     }).toList();
   }

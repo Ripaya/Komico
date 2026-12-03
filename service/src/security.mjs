@@ -88,17 +88,33 @@ export function verifySessionToken(authHeader, secret) {
  * Sliding-window in-memory rate limiter per client IP.
  */
 export class RateLimiter {
-  constructor({ maxRequests = 120, windowMs = 60_000 } = {}) {
+  constructor({ maxRequests = 120, windowMs = 60_000, maxBuckets = 2000 } = {}) {
     this.maxRequests = maxRequests;
     this.windowMs = windowMs;
+    this.maxBuckets = maxBuckets;
     this.buckets = new Map();
   }
 
-  allow(ip) {
-    const now = Date.now();
+  prune(now = Date.now()) {
+    for (const [key, entry] of this.buckets) {
+      if (now - entry.windowStart >= this.windowMs) {
+        this.buckets.delete(key);
+      }
+    }
+    while (this.buckets.size >= this.maxBuckets) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.buckets.delete(oldestKey);
+    }
+  }
+
+  allow(ip, now = Date.now()) {
     const key = ip || 'unknown';
     let entry = this.buckets.get(key);
     if (!entry || now - entry.windowStart >= this.windowMs) {
+      if (!entry && this.buckets.size >= this.maxBuckets) {
+        this.prune(now);
+      }
       entry = { windowStart: now, count: 0 };
       this.buckets.set(key, entry);
     }
@@ -107,9 +123,16 @@ export class RateLimiter {
   }
 }
 
-export function applySecurityHeaders(req, res, config, { isSensitive = false } = {}) {
+export function applySecurityHeaders(
+  req,
+  res,
+  config,
+  { isSensitive = false, allowFrame = false } = {},
+) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
+  if (!allowFrame) {
+    res.setHeader('X-Frame-Options', 'DENY');
+  }
   res.setHeader('Referrer-Policy', 'no-referrer');
   if (isSensitive) {
     res.setHeader('Cache-Control', 'no-store');

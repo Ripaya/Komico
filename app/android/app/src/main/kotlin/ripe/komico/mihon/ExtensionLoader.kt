@@ -14,10 +14,12 @@ import eu.kanade.tachiyomi.source.KomicoNetworkRegistry
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Headers
 import okhttp3.OkHttpClient
 import rx.Observable
 import java.util.concurrent.ConcurrentHashMap
@@ -175,7 +177,9 @@ class ExtensionLoader(
                         name = argsMap["chapterName"]?.toString() ?: ""
                     }
                     val res = invokeObservable(source, "fetchPageList", arrayOf(SChapter::class.java), arrayOf(chapter))
-                    MihonSerializer.serializePages(res)
+                    val resolvedImageUrls = resolveMissingImageUrls(source, res)
+                    val headers = extractHeaders(source)
+                    MihonSerializer.serializePages(res, headers, resolvedImageUrls)
                 }
                 "getBaseUrl" -> {
                     val baseUrl = when (source) {
@@ -285,6 +289,67 @@ class ExtensionLoader(
             }
         }
         return raw
+    }
+
+    private fun resolveMissingImageUrls(source: Any, pagesResult: Any?): Map<Int, String> {
+        val list = (pagesResult as? Iterable<*>)?.filterNotNull() ?: return emptyMap()
+        val resolved = LinkedHashMap<Int, String>()
+        list.forEachIndexed { idx, item ->
+            val currentImg: String?
+            val pageUrl: String
+            if (item is Page) {
+                currentImg = item.imageUrl
+                pageUrl = item.url
+            } else {
+                currentImg = readReflectiveString(item, "imageUrl")
+                pageUrl = readReflectiveString(item, "url").orEmpty()
+            }
+            if (currentImg.isNullOrBlank() && pageUrl.isNotBlank()) {
+                val fetched = runCatching {
+                    invokeObservable(source, "fetchImageUrl", arrayOf(item.javaClass), arrayOf(item))?.toString()
+                }.getOrNull()
+                if (!fetched.isNullOrBlank()) {
+                    if (item is Page) {
+                        item.imageUrl = fetched
+                    }
+                    resolved[idx] = fetched
+                }
+            }
+        }
+        return resolved
+    }
+
+    private fun extractHeaders(source: Any): Map<String, String> {
+        val raw = when (source) {
+            is HttpSource -> source.headers
+            else -> runCatching { source.javaClass.getMethod("getHeaders").invoke(source) }.getOrNull()
+        } ?: return emptyMap()
+        if (raw is Headers) {
+            val out = LinkedHashMap<String, String>()
+            for (i in 0 until raw.size) {
+                out[raw.name(i)] = raw.value(i)
+            }
+            return out
+        }
+        if (raw is Map<*, *>) {
+            val out = LinkedHashMap<String, String>()
+            for ((k, v) in raw) {
+                if (k != null && v != null) out[k.toString()] = v.toString()
+            }
+            return out
+        }
+        return emptyMap()
+    }
+
+    private fun readReflectiveString(target: Any, propName: String): String? {
+        val getter = "get" + propName.replaceFirstChar { it.uppercaseChar() }
+        return runCatching { target.javaClass.getMethod(getter).invoke(target)?.toString() }
+            .recoverCatching {
+                val field = target.javaClass.getDeclaredField(propName)
+                field.isAccessible = true
+                field.get(target)?.toString()
+            }
+            .getOrNull()
     }
 
     private fun extractBaseUrl(source: Any): String? = when (source) {

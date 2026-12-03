@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:dart_eval/dart_eval.dart';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:path/path.dart' as p;
@@ -11,6 +12,39 @@ import 'package:xml/xml.dart';
 
 import '../manager/models.dart';
 import 'extension_source.dart';
+
+Map<String, dynamic>? _asStringMap(dynamic value) {
+  if (value is Map<String, dynamic>) return value;
+  if (value is Map) {
+    return value.map((k, v) => MapEntry(k.toString(), v));
+  }
+  return null;
+}
+
+final RegExp _naturalTokenRe = RegExp(r'(\d+|\D+)');
+
+/// Natural sort comparator so `page2.jpg` sorts before `page10.jpg`.
+int naturalCompareStrings(String a, String b) {
+  final aMatches = _naturalTokenRe.allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
+  final bMatches = _naturalTokenRe.allMatches(b.toLowerCase()).map((m) => m.group(0)!).toList();
+  final len = aMatches.length < bMatches.length ? aMatches.length : bMatches.length;
+
+  for (var i = 0; i < len; i++) {
+    final ta = aMatches[i];
+    final tb = bMatches[i];
+    if (ta == tb) continue;
+    final na = int.tryParse(ta);
+    final nb = int.tryParse(tb);
+    if (na != null && nb != null) {
+      final cmp = na.compareTo(nb);
+      if (cmp != 0) return cmp;
+    } else {
+      final cmp = ta.compareTo(tb);
+      if (cmp != 0) return cmp;
+    }
+  }
+  return aMatches.length.compareTo(bMatches.length);
+}
 
 /// Tier 2 (Dart): Executes Mangayomi Dart extension scripts inside a background Isolate
 /// using `dart_eval` (Section 8.4).
@@ -73,17 +107,17 @@ class MangayomiDartSource implements ExtensionSource {
   @override
   Future<SeriesDetail> getDetails(String seriesUrl) async {
     final decoded = await _invokeInIsolate('getDetails', [seriesUrl]);
-    final map = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+    final map = _asStringMap(decoded) ?? <String, dynamic>{};
     return SeriesDetail(
       sourceId: id,
       seriesUrl: seriesUrl,
       title: (map['title'] ?? name).toString(),
-      coverUrl: map['coverUrl'] as String?,
-      author: map['author'] as String?,
-      artist: map['artist'] as String?,
-      description: map['description'] as String?,
+      coverUrl: map['coverUrl']?.toString(),
+      author: map['author']?.toString(),
+      artist: map['artist']?.toString(),
+      description: map['description']?.toString(),
       status: (map['status'] ?? 'Unknown').toString(),
-      format: ContentFormatExt.fromString(map['format'] as String?),
+      format: ContentFormatExt.fromString(map['format']?.toString()),
       genres: ((map['genres'] as List<dynamic>?) ?? const []).map((e) => e.toString()).toList(),
     );
   }
@@ -92,12 +126,12 @@ class MangayomiDartSource implements ExtensionSource {
   Future<List<ChapterItem>> getChapters(String seriesUrl) async {
     final decoded = await _invokeInIsolate('getChapters', [seriesUrl]);
     final list = decoded is List ? decoded : const [];
-    return list.whereType<Map<String, dynamic>>().map((m) {
+    return list.map(_asStringMap).whereType<Map<String, dynamic>>().map((m) {
       return ChapterItem(
         chapterUrl: (m['url'] ?? '').toString(),
         name: (m['name'] ?? 'Chapter').toString(),
         chapterNumber: (m['chapterNumber'] as num?)?.toDouble() ?? 1.0,
-        scanlator: m['scanlator'] as String?,
+        scanlator: m['scanlator']?.toString(),
       );
     }).toList();
   }
@@ -106,30 +140,36 @@ class MangayomiDartSource implements ExtensionSource {
   Future<List<PageImage>> getPages(String chapterUrl) async {
     final decoded = await _invokeInIsolate('getPages', [chapterUrl]);
     final list = decoded is List ? decoded : const [];
-    return List.generate(list.length, (i) {
+    final pages = <PageImage>[];
+    for (var i = 0; i < list.length; i++) {
       final entry = list[i];
       if (entry is String) {
-        return PageImage(index: i, imageUrl: entry);
+        pages.add(PageImage(index: i, imageUrl: entry));
+        continue;
       }
-      final map = entry as Map<String, dynamic>;
-      return PageImage(
-        index: (map['index'] as num?)?.toInt() ?? i,
-        imageUrl: (map['imageUrl'] ?? map['url'])?.toString(),
+      final map = _asStringMap(entry);
+      if (map == null) continue;
+      pages.add(
+        PageImage(
+          index: (map['index'] as num?)?.toInt() ?? i,
+          imageUrl: (map['imageUrl'] ?? map['url'])?.toString(),
+        ),
       );
-    });
+    }
+    return pages;
   }
 
   List<SeriesItem> _mapSeriesList(dynamic decoded) {
     final list = decoded is List ? decoded : const [];
-    return list.whereType<Map<String, dynamic>>().map((m) {
+    return list.map(_asStringMap).whereType<Map<String, dynamic>>().map((m) {
       return SeriesItem(
         sourceId: id,
         sourceName: name,
         seriesUrl: (m['url'] ?? '').toString(),
         title: (m['title'] ?? '').toString(),
-        coverUrl: (m['coverUrl'] ?? m['imageUrl']) as String?,
-        description: m['description'] as String?,
-        format: ContentFormatExt.fromString(m['format'] as String?),
+        coverUrl: (m['coverUrl'] ?? m['imageUrl'])?.toString(),
+        description: m['description']?.toString(),
+        format: ContentFormatExt.fromString(m['format']?.toString()),
         genres: ((m['genres'] as List<dynamic>?) ?? const []).map((e) => e.toString()).toList(),
       );
     }).toList();
@@ -160,13 +200,13 @@ class MangayomiJsSource implements ExtensionSource {
     try {
       final encodedArgs = jsonEncode(args);
       final wrapped = '''
-        (function() {
+        (async function() {
           ${script.sourceCode}
           const fn = (typeof $method === 'function')
             ? $method
             : (typeof extension !== 'undefined' && typeof extension.$method === 'function' ? extension.$method.bind(extension) : null);
           if (!fn) return '[]';
-          const out = fn(...$encodedArgs);
+          const out = await fn(...$encodedArgs);
           return typeof out === 'string' ? out : JSON.stringify(out ?? []);
         })();
       ''';
@@ -201,17 +241,17 @@ class MangayomiJsSource implements ExtensionSource {
   @override
   Future<SeriesDetail> getDetails(String seriesUrl) async {
     final decoded = await _evaluateJs('getDetails', [seriesUrl]);
-    final map = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+    final map = _asStringMap(decoded) ?? <String, dynamic>{};
     return SeriesDetail(
       sourceId: id,
       seriesUrl: seriesUrl,
       title: (map['title'] ?? name).toString(),
-      coverUrl: map['coverUrl'] as String?,
-      author: map['author'] as String?,
-      artist: map['artist'] as String?,
-      description: map['description'] as String?,
+      coverUrl: map['coverUrl']?.toString(),
+      author: map['author']?.toString(),
+      artist: map['artist']?.toString(),
+      description: map['description']?.toString(),
       status: (map['status'] ?? 'Unknown').toString(),
-      format: ContentFormatExt.fromString(map['format'] as String?),
+      format: ContentFormatExt.fromString(map['format']?.toString()),
       genres: ((map['genres'] as List<dynamic>?) ?? const []).map((e) => e.toString()).toList(),
     );
   }
@@ -220,12 +260,12 @@ class MangayomiJsSource implements ExtensionSource {
   Future<List<ChapterItem>> getChapters(String seriesUrl) async {
     final decoded = await _evaluateJs('getChapters', [seriesUrl]);
     final list = decoded is List ? decoded : const [];
-    return list.whereType<Map<String, dynamic>>().map((m) {
+    return list.map(_asStringMap).whereType<Map<String, dynamic>>().map((m) {
       return ChapterItem(
         chapterUrl: (m['url'] ?? '').toString(),
         name: (m['name'] ?? 'Chapter').toString(),
         chapterNumber: (m['chapterNumber'] as num?)?.toDouble() ?? 1.0,
-        scanlator: m['scanlator'] as String?,
+        scanlator: m['scanlator']?.toString(),
       );
     }).toList();
   }
@@ -234,28 +274,36 @@ class MangayomiJsSource implements ExtensionSource {
   Future<List<PageImage>> getPages(String chapterUrl) async {
     final decoded = await _evaluateJs('getPages', [chapterUrl]);
     final list = decoded is List ? decoded : const [];
-    return List.generate(list.length, (i) {
+    final pages = <PageImage>[];
+    for (var i = 0; i < list.length; i++) {
       final entry = list[i];
-      if (entry is String) return PageImage(index: i, imageUrl: entry);
-      final map = entry as Map<String, dynamic>;
-      return PageImage(
-        index: (map['index'] as num?)?.toInt() ?? i,
-        imageUrl: (map['imageUrl'] ?? map['url'])?.toString(),
+      if (entry is String) {
+        pages.add(PageImage(index: i, imageUrl: entry));
+        continue;
+      }
+      final map = _asStringMap(entry);
+      if (map == null) continue;
+      pages.add(
+        PageImage(
+          index: (map['index'] as num?)?.toInt() ?? i,
+          imageUrl: (map['imageUrl'] ?? map['url'])?.toString(),
+        ),
       );
-    });
+    }
+    return pages;
   }
 
   List<SeriesItem> _mapSeries(dynamic decoded) {
     final list = decoded is List ? decoded : const [];
-    return list.whereType<Map<String, dynamic>>().map((m) {
+    return list.map(_asStringMap).whereType<Map<String, dynamic>>().map((m) {
       return SeriesItem(
         sourceId: id,
         sourceName: name,
         seriesUrl: (m['url'] ?? '').toString(),
         title: (m['title'] ?? '').toString(),
-        coverUrl: (m['coverUrl'] ?? m['imageUrl']) as String?,
-        description: m['description'] as String?,
-        format: ContentFormatExt.fromString(m['format'] as String?),
+        coverUrl: (m['coverUrl'] ?? m['imageUrl'])?.toString(),
+        description: m['description']?.toString(),
+        format: ContentFormatExt.fromString(m['format']?.toString()),
         genres: ((m['genres'] as List<dynamic>?) ?? const []).map((e) => e.toString()).toList(),
       );
     }).toList();
@@ -375,7 +423,7 @@ class LocalArchiveSource implements ExtensionSource {
           .where((e) => e is File && _supportedExts.contains(p.extension(e.path).toLowerCase()))
           .cast<File>()
           .toList();
-      files.sort((a, b) => a.path.compareTo(b.path));
+      files.sort((a, b) => naturalCompareStrings(p.basename(a.path), p.basename(b.path)));
       return List.generate(
         files.length,
         (i) => ChapterItem(
@@ -400,18 +448,29 @@ class LocalArchiveSource implements ExtensionSource {
     final file = File(chapterUrl);
     if (!await file.exists()) return const [];
 
+    final bytes = await file.readAsBytes();
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x61 &&
+        bytes[2] == 0x72 &&
+        bytes[3] == 0x21) {
+      throw UnsupportedError(
+        'RAR-compressed .cbr archives are not supported directly. Please convert to .cbz (ZIP).',
+      );
+    }
+
     final tempDir = await getTemporaryDirectory();
-    final extractDir = Directory(p.join(tempDir.path, 'komico_pages', 'local_${chapterUrl.hashCode.abs()}'));
+    final chapterHash = sha1.convert(utf8.encode(chapterUrl)).toString().substring(0, 16);
+    final extractDir = Directory(p.join(tempDir.path, 'komico_pages', 'local_$chapterHash'));
     if (!await extractDir.exists()) {
       await extractDir.create(recursive: true);
     }
 
-    final bytes = await file.readAsBytes();
     final archive = ZipDecoder().decodeBytes(bytes);
     final imageFiles = archive.files
         .where((f) => f.isFile && _imageExts.contains(p.extension(f.name).toLowerCase()))
         .toList()
-      ..sort((a, b) => a.name.compareTo(b.name));
+      ..sort((a, b) => naturalCompareStrings(a.name, b.name));
 
     final pages = <PageImage>[];
     for (var i = 0; i < imageFiles.length; i++) {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cookie_jar/cookie_jar.dart';
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -214,7 +215,8 @@ class KomicoFetcherEngine {
     if (pages.isEmpty) return const [];
 
     final tempDir = await getTemporaryDirectory();
-    final cacheDir = Directory(p.join(tempDir.path, 'komico_pages', 'ch_${chapterUrl.hashCode.abs()}'));
+    final chapterHash = sha1.convert(utf8.encode(chapterUrl)).toString().substring(0, 16);
+    final cacheDir = Directory(p.join(tempDir.path, 'komico_pages', 'ch_$chapterHash'));
     if (!await cacheDir.exists()) {
       await cacheDir.create(recursive: true);
     }
@@ -255,8 +257,12 @@ class KomicoFetcherEngine {
     required int currentChapterIndex,
     int preloadCount = 3,
   }) async {
+    if (allChapters.length < 2) return;
+    final isDescending = allChapters.first.chapterNumber > allChapters.last.chapterNumber;
+    final step = isDescending ? -1 : 1;
+
     for (var offset = 1; offset <= preloadCount; offset++) {
-      final nextIndex = currentChapterIndex + offset;
+      final nextIndex = currentChapterIndex + (offset * step);
       if (nextIndex < 0 || nextIndex >= allChapters.length) break;
       try {
         await resolveAndCacheChapterPages(
@@ -276,38 +282,43 @@ class KomicoFetcherEngine {
     final list = raw is List ? raw : const [];
 
     final baseUri = Uri.parse(repo.indexUrl);
-    final baseFolder = repo.indexUrl.substring(0, repo.indexUrl.lastIndexOf('/') + 1);
     final entries = <RepoExtensionEntry>[];
 
     for (final item in list.whereType<Map<String, dynamic>>()) {
       final isMangayomi = repo.repoType == 'mangayomi' || item.containsKey('sourceCodeUrl');
       if (isMangayomi) {
+        final downloadUrl = (item['sourceCodeUrl'] ?? '').toString().trim();
+        final pkgName = (item['id'] ?? item['name'] ?? '').toString().trim();
+        if (downloadUrl.isEmpty || pkgName.isEmpty) continue;
+
         final lang = (item['lang'] ?? 'all').toString();
-        final runtime = (item['itemType'] == 0 && (item['sourceCodeLanguage'] ?? 0) == 1)
-            ? 'mangayomiJs'
-            : 'mangayomiDart';
+        final isJs = (item['sourceCodeLanguage'] ?? 0) == 1 ||
+            downloadUrl.toLowerCase().endsWith('.js');
+        final runtime = isJs ? 'mangayomiJs' : 'mangayomiDart';
         entries.add(
           RepoExtensionEntry(
             repoId: repo.id,
             repoType: 'mangayomi',
             name: (item['name'] ?? 'Script').toString(),
-            pkgName: (item['id'] ?? item['name'] ?? '').toString(),
+            pkgName: pkgName,
             lang: lang,
             version: (item['version'] ?? '1.0.0').toString(),
             versionCode: 1,
-            downloadUrl: (item['sourceCodeUrl'] ?? '').toString(),
+            downloadUrl: downloadUrl,
             iconUrl: item['iconUrl'] as String?,
             baseUrl: (item['baseUrl'] ?? '').toString(),
             engineType: runtime,
           ),
         );
       } else {
-        final apk = (item['apk'] ?? '').toString();
-        final apkUrl = apk.startsWith('http')
+        final apk = (item['apk'] ?? '').toString().trim();
+        final pkg = (item['pkg'] ?? '').toString().trim();
+        if (apk.isEmpty || pkg.isEmpty) continue;
+
+        final apkUrl = apk.startsWith('http://') || apk.startsWith('https://')
             ? apk
-            : '${baseFolder}apk/$apk';
-        final pkg = (item['pkg'] ?? '').toString();
-        final iconUrl = '${baseUri.resolve('icon/$pkg.png')}';
+            : baseUri.resolve('apk/$apk').toString();
+        final iconUrl = baseUri.resolve('icon/$pkg.png').toString();
         entries.add(
           RepoExtensionEntry(
             repoId: repo.id,

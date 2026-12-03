@@ -238,6 +238,26 @@ class KomicoDatabase extends GeneratedDatabase {
     );
   }
 
+  Future<void> setLibraryDownloaded(
+    String canonicalId,
+    String sourceId,
+    bool isDownloaded,
+  ) async {
+    await customStatement(
+      '''
+      UPDATE library_entries
+      SET is_downloaded = ?, updated_at = ?
+      WHERE canonical_id = ? AND source_id = ?
+      ''',
+      [
+        isDownloaded ? 1 : 0,
+        DateTime.now().toUtc().toIso8601String(),
+        canonicalId,
+        sourceId,
+      ],
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Reading History Operations
   // ---------------------------------------------------------------------------
@@ -360,6 +380,12 @@ class KomicoDatabase extends GeneratedDatabase {
   }
 
   Future<void> upsertRepository(RepositoryConfig repo) async {
+    final existingByUrl = await customSelect(
+      'SELECT id FROM extension_repos WHERE index_url = ?',
+      variables: [Variable.withString(repo.indexUrl)],
+    ).get();
+    final targetId = existingByUrl.isNotEmpty ? existingByUrl.first.read<String>('id') : repo.id;
+
     await customStatement(
       '''
       INSERT INTO extension_repos (id, name, index_url, repo_type, enabled, last_refreshed_at)
@@ -372,7 +398,7 @@ class KomicoDatabase extends GeneratedDatabase {
         last_refreshed_at = excluded.last_refreshed_at
       ''',
       [
-        repo.id,
+        targetId,
         repo.name,
         repo.indexUrl,
         repo.repoType,

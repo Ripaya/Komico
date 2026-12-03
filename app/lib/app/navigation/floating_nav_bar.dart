@@ -30,55 +30,58 @@ class KomicoFloatingNavBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(34),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-            child: Container(
-              height: 68,
-              decoration: BoxDecoration(
-                color: const Color(0xFF1A1A22).withValues(alpha: 0.72),
-                borderRadius: BorderRadius.circular(34),
-                border: Border.all(
-                  color: KomicoPalette.glassBorder(opacity: 0.14),
-                  width: 1,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Container(
+                height: 68,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1A1A22).withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(34),
+                  border: Border.all(
+                    color: KomicoPalette.glassBorder(opacity: 0.14),
+                    width: 1,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.38),
+                      blurRadius: 24,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.38),
-                    blurRadius: 24,
-                    offset: const Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  _NavTabItem(
-                    label: 'Home',
-                    icon: Icons.home_rounded,
-                    selected: currentIndex == 0,
-                    accentColor: accentColor,
-                    onTap: () => onSelected(0),
-                  ),
-                  _NavTabItem(
-                    label: 'Clips',
-                    icon: Icons.play_circle_rounded,
-                    badge: 'ALPHA',
-                    selected: currentIndex == 1,
-                    accentColor: accentColor,
-                    onTap: () => onSelected(1),
-                  ),
-                  _NavTabItem(
-                    label: 'Browse',
-                    icon: Icons.explore_rounded,
-                    selected: currentIndex == 2,
-                    accentColor: accentColor,
-                    onTap: () => onSelected(2),
-                  ),
-                  _NavTabItem(
-                    label: 'Settings',
-                    icon: Icons.settings_rounded,
-                    selected: currentIndex == 3,
-                    accentColor: accentColor,
-                    onTap: () => onSelected(3),
-                  ),
-                ],
+                child: Row(
+                  children: [
+                    _NavTabItem(
+                      label: 'Home',
+                      icon: Icons.home_rounded,
+                      selected: currentIndex == 0,
+                      accentColor: accentColor,
+                      onTap: () => onSelected(0),
+                    ),
+                    _NavTabItem(
+                      label: 'Clips',
+                      icon: Icons.play_circle_rounded,
+                      badge: 'ALPHA',
+                      selected: currentIndex == 1,
+                      accentColor: accentColor,
+                      onTap: () => onSelected(1),
+                    ),
+                    _NavTabItem(
+                      label: 'Browse',
+                      icon: Icons.explore_rounded,
+                      selected: currentIndex == 2,
+                      accentColor: accentColor,
+                      onTap: () => onSelected(2),
+                    ),
+                    _NavTabItem(
+                      label: 'Settings',
+                      icon: Icons.settings_rounded,
+                      selected: currentIndex == 3,
+                      accentColor: accentColor,
+                      onTap: () => onSelected(3),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

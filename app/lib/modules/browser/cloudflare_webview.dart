@@ -42,11 +42,14 @@ class CloudflareWebViewDialog extends StatefulWidget {
 class _CloudflareWebViewDialogState extends State<CloudflareWebViewDialog> {
   double _progress = 0;
   bool _syncing = false;
+  bool _closed = false;
+  WebUri? _currentUrl;
 
-  Future<void> _syncAndClose() async {
+  Future<void> _syncAndClose([WebUri? overrideUrl]) async {
+    if (_syncing || _closed) return;
     setState(() => _syncing = true);
     try {
-      final webUri = WebUri(widget.targetUrl);
+      final webUri = overrideUrl ?? _currentUrl ?? WebUri(widget.targetUrl);
       final cookies = await CookieManager.instance().getCookies(url: webUri);
       final payload = cookies
           .map(
@@ -61,10 +64,19 @@ class _CloudflareWebViewDialogState extends State<CloudflareWebViewDialog> {
             },
           )
           .toList();
-      await widget.mihonBridge.syncCookies(widget.targetUrl, payload);
-      if (mounted) Navigator.of(context).pop(true);
+      await widget.mihonBridge.syncCookies(webUri.toString(), payload);
+      if (mounted && !_closed) {
+        _closed = true;
+        Navigator.of(context).pop(true);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not sync cookies: $e')),
+        );
+      }
     } finally {
-      if (mounted) setState(() => _syncing = false);
+      if (mounted && !_closed) setState(() => _syncing = false);
     }
   }
 
@@ -77,7 +89,7 @@ class _CloudflareWebViewDialogState extends State<CloudflareWebViewDialog> {
         title: const Text('Verify Access'),
         actions: [
           TextButton(
-            onPressed: _syncing ? null : _syncAndClose,
+            onPressed: _syncing ? null : () => _syncAndClose(),
             child: Text(
               _syncing ? 'Syncing…' : 'Done',
               style: const TextStyle(color: KomicoPalette.primaryAccent, fontWeight: FontWeight.w700),
@@ -102,19 +114,24 @@ class _CloudflareWebViewDialogState extends State<CloudflareWebViewDialog> {
                 thirdPartyCookiesEnabled: true,
               ),
               onProgressChanged: (_, progress) {
-                setState(() => _progress = progress / 100.0);
+                if (mounted) {
+                  setState(() => _progress = progress / 100.0);
+                }
               },
               onLoadStop: (controller, url) async {
-                final title = (await controller.getTitle())?.toLowerCase() ?? '';
-                if (!title.contains('just a moment') && !title.contains('attention required')) {
-                  // Automatically sync clearance cookies when challenge completes.
-                  final cookies = await CookieManager.instance().getCookies(
-                    url: url ?? WebUri(widget.targetUrl),
-                  );
-                  if (cookies.any((c) => c.name == 'cf_clearance')) {
-                    await _syncAndClose();
+                if (url != null) _currentUrl = url;
+                if (!mounted || _syncing || _closed) return;
+                try {
+                  final title = (await controller.getTitle())?.toLowerCase() ?? '';
+                  if (!title.contains('just a moment') && !title.contains('attention required')) {
+                    // Automatically sync clearance cookies when challenge completes.
+                    final target = url ?? _currentUrl ?? WebUri(widget.targetUrl);
+                    final cookies = await CookieManager.instance().getCookies(url: target);
+                    if (cookies.any((c) => c.name == 'cf_clearance')) {
+                      await _syncAndClose(target);
+                    }
                   }
-                }
+                } catch (_) {}
               },
             ),
           ),

@@ -165,8 +165,14 @@ class ClipsFetcher {
       } catch (_) {}
     }
 
-    allClips.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-    return allClips;
+    final dedupedById = <String, ClipItem>{};
+    for (final clip in allClips) {
+      if (clip.videoId.isEmpty) continue;
+      dedupedById.putIfAbsent(clip.videoId, () => clip);
+    }
+    final uniqueClips = dedupedById.values.toList()
+      ..sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+    return uniqueClips;
   }
 
   Future<List<ClipItem>> _fetchChannelAtomRss(
@@ -186,7 +192,10 @@ class ClipsFetcher {
       final entries = doc.findAllElements('entry');
       final preferredFormat = channel.formats.firstWhere(
         (f) => formatPrefs[f] == FormatPreference.like,
-        orElse: () => channel.formats.first,
+        orElse: () => channel.formats.firstWhere(
+          (f) => (formatPrefs[f] ?? FormatPreference.neutral) != FormatPreference.dislike,
+          orElse: () => channel.formats.firstOrNull ?? ContentFormat.manga,
+        ),
       );
 
       final parsed = <ClipItem>[];

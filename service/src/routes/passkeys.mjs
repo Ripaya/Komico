@@ -80,19 +80,30 @@ export function createPasskeyRoutes({ db, config }) {
       const regResponse = body.registrationResponse;
       const clientDataB64 = regResponse?.response?.clientDataJSON;
       const clientData = decodeClientData(clientDataB64);
-      if (!clientData || clientData.challenge !== challengeRow.challenge) {
-        return sendJson(res, 400, { error: 'Passkey clientDataJSON challenge mismatch.' });
+      if (
+        !clientData ||
+        clientData.challenge !== challengeRow.challenge ||
+        (clientData.type !== undefined && clientData.type !== 'webauthn.create')
+      ) {
+        return sendJson(res, 400, { error: 'Passkey clientDataJSON verification failed.' });
       }
 
       if (db.getUsername(check.normalized)) {
         return sendJson(res, 409, { error: 'Username was already claimed.' });
       }
 
-      db.claimUsername({
-        username: check.normalized,
-        credentialId,
-        displayName: typeof body.displayName === 'string' ? body.displayName.slice(0, 64) : check.normalized,
-      });
+      try {
+        db.claimUsername({
+          username: check.normalized,
+          credentialId,
+          displayName: typeof body.displayName === 'string' ? body.displayName.slice(0, 64) : check.normalized,
+        });
+      } catch (err) {
+        if (err?.code === 'ERR_SQLITE_ERROR' || /UNIQUE|PRIMARY KEY|constraint/i.test(err?.message || '')) {
+          return sendJson(res, 409, { error: 'Username was already claimed.' });
+        }
+        throw err;
+      }
 
       const sessionToken = signSessionToken(
         { username: check.normalized, credentialId },
@@ -164,7 +175,8 @@ export function createPasskeyRoutes({ db, config }) {
       if (
         returnedCredId !== record.credential_id ||
         !clientData ||
-        clientData.challenge !== challengeRow.challenge
+        clientData.challenge !== challengeRow.challenge ||
+        (clientData.type !== undefined && clientData.type !== 'webauthn.get')
       ) {
         return sendJson(res, 401, { error: 'Passkey assertion verification failed.' });
       }

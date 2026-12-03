@@ -265,3 +265,161 @@ test('AniList metadata cache, Clips RSS aggregator, and Release channel check wo
     await srv.close();
   }
 });
+
+test('root status page renders HTML and malformed URI encoding returns 400', async () => {
+  const srv = await startTestServer();
+  try {
+    const rootRes = await fetch(`${srv.baseUrl}/`);
+    assert.equal(rootRes.status, 200);
+    assert.match(rootRes.headers.get('content-type') || '', /text\/html/i);
+    const html = await rootRes.text();
+    assert.match(html, /Komico Companion Service/);
+
+    const badEncode = await fetch(`${srv.baseUrl}/api/v1/usernames/%E0%A4%A`, { method: 'DELETE' });
+    assert.equal(badEncode.status, 400);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('RateLimiter prunes expired buckets and enforces maxBuckets bound', async () => {
+  const { RateLimiter } = await import('../src/security.mjs');
+  const limiter = new RateLimiter({ maxRequests: 5, windowMs: 1000, maxBuckets: 3 });
+  assert.equal(limiter.allow('ip1', 1000), true);
+  assert.equal(limiter.allow('ip2', 1000), true);
+  assert.equal(limiter.allow('ip3', 1000), true);
+  assert.equal(limiter.buckets.size, 3);
+
+  // After window expires, adding a new IP prunes expired entries.
+  assert.equal(limiter.allow('ip4', 2500), true);
+  assert.equal(limiter.buckets.size, 1);
+  assert.equal(limiter.buckets.has('ip4'), true);
+});
+
+test('Clips decodes XML entities without double-decoding and deduplicates videoIds across channels', async () => {
+  const { decodeXmlEntities } = await import('../src/routes/clips.mjs');
+  assert.equal(
+    decodeXmlEntities('A &amp; B &lt;Official&gt; &apos;Trailer&apos; &#x27;PV&#39; &amp;lt;safe&amp;gt;'),
+    "A & B <Official> 'Trailer' 'PV' &lt;safe&gt;",
+  );
+
+  const srv = await startTestServer();
+  try {
+    const clipsRes = await (await fetch(`${srv.baseUrl}/api/v1/clips/feed?formats=webtoon`)).json();
+    const ids = clipsRes.clips.map((c) => c.videoId);
+    assert.equal(ids.length, new Set(ids).size, 'clips should be deduplicated by videoId');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('Release checker skips draft GitHub releases and computes dynamic monotonic versionCode', async () => {
+  const { computeMonotonicVersionCode } = await import('../src/routes/releases.mjs');
+  assert.equal(computeMonotonicVersionCode('1.3.0', 'stable'), 10_300_999);
+  assert.equal(computeMonotonicVersionCode('1.3.0-beta.2', 'beta'), 10_300_502);
+
+  const config = loadConfig({
+    KOMICO_DB_PATH: ':memory:',
+    KOMICO_GITHUB_REPO: 'komico/app',
+  });
+  const db = new ServiceDatabase(':memory:');
+  const mockFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => [
+      { tag_name: 'v2.0.0', draft: true, prerelease: false, body: 'Draft release', assets: [] },
+      {
+        tag_name: 'v1.4.0',
+        draft: false,
+        prerelease: false,
+        body: 'Published release',
+        html_url: 'https://github.com/komico/app/releases/tag/v1.4.0',
+        assets: [{ name: 'komico-1.4.0.apk', browser_download_url: 'https://github.com/komico/app/releases/download/v1.4.0/komico-1.4.0.apk' }],
+      },
+    ],
+  });
+  const server = createKomicoServiceApp({ config, db, fetchImpl: mockFetch });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  try {
+    const res = await fetch(
+      `http://127.0.0.1:${addr.port}/api/v1/releases/check?channel=stable&currentVersion=1.0.0&currentVersionCode=10000999`,
+    );
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(body.latestVersion, '1.4.0');
+    assert.equal(body.latestVersionCode, 10_400_999);
+    assert.equal(body.updateAvailable, true);
+  } finally {
+    await new Promise((resolve) => server.close(() => { db.close(); resolve(); }));
+  }
+});
+
+test('Passkey endpoints reject mismatched WebAuthn ceremony types and map DB conflict races to 409', async () => {
+  const srv = await startTestServer();
+  try {
+    const optRes = await fetch(`${srv.baseUrl}/api/v1/passkeys/register/options`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'ceremony_user' }),
+    });
+    const { challengeId, publicKey } = await optRes.json();
+
+    // Wrong ceremony type during registration must be rejected with 400.
+    const wrongTypeData = Buffer.from(
+      JSON.stringify({ type: 'webauthn.get', challenge: publicKey.challenge }),
+    ).toString('base64url');
+    const badVerify = await fetch(`${srv.baseUrl}/api/v1/passkeys/register/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challengeId,
+        username: 'ceremony_user',
+        credentialId: 'cred_ceremony_1',
+        registrationResponse: { id: 'cred_ceremony_1', response: { clientDataJSON: wrongTypeData } },
+      }),
+    });
+    assert.equal(badVerify.status, 400);
+
+    // Concurrent registration: two options issued before either completes; second verify gets 409.
+    const opt1 = await (await fetch(`${srv.baseUrl}/api/v1/passkeys/register/options`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'race_user' }),
+    })).json();
+    const opt2 = await (await fetch(`${srv.baseUrl}/api/v1/passkeys/register/options`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'race_user' }),
+    })).json();
+
+    const cd1 = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: opt1.publicKey.challenge })).toString('base64url');
+    const cd2 = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: opt2.publicKey.challenge })).toString('base64url');
+
+    const v1 = await fetch(`${srv.baseUrl}/api/v1/passkeys/register/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challengeId: opt1.challengeId,
+        username: 'race_user',
+        credentialId: 'cred_race_1',
+        registrationResponse: { id: 'cred_race_1', response: { clientDataJSON: cd1 } },
+      }),
+    });
+    assert.equal(v1.status, 200);
+
+    const v2 = await fetch(`${srv.baseUrl}/api/v1/passkeys/register/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challengeId: opt2.challengeId,
+        username: 'race_user',
+        credentialId: 'cred_race_2',
+        registrationResponse: { id: 'cred_race_2', response: { clientDataJSON: cd2 } },
+      }),
+    });
+    assert.equal(v2.status, 409);
+  } finally {
+    await srv.close();
+  }
+});

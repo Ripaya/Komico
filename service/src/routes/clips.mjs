@@ -15,6 +15,33 @@ function extractSeriesTitle(rawTitle) {
   return cleaned || rawTitle.trim();
 }
 
+const NAMED_XML_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+export function decodeXmlEntities(text) {
+  return String(text || '').replace(
+    /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi,
+    (full, token) => {
+      const lower = token.toLowerCase();
+      if (NAMED_XML_ENTITIES[lower]) return NAMED_XML_ENTITIES[lower];
+      if (lower.startsWith('#x')) {
+        const cp = Number.parseInt(lower.slice(2), 16);
+        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+      }
+      if (lower.startsWith('#')) {
+        const cp = Number.parseInt(lower.slice(1), 10);
+        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+      }
+      return full;
+    },
+  );
+}
+
 function parseAtomEntries(xmlText, channel, preferredFormat) {
   const entries = [];
   const entryRegex = /<entry>([\s\S]*?)<\/entry>/gi;
@@ -22,11 +49,7 @@ function parseAtomEntries(xmlText, channel, preferredFormat) {
   while ((match = entryRegex.exec(xmlText)) !== null) {
     const block = match[1];
     const videoId = (/<yt:videoId>([^<]+)<\/yt:videoId>/i.exec(block)?.[1] || '').trim();
-    const rawTitle = (/<title>([^<]+)<\/title>/i.exec(block)?.[1] || '')
-      .replace(/&amp;/g, '&')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .trim();
+    const rawTitle = decodeXmlEntities(/<title>([^<]+)<\/title>/i.exec(block)?.[1] || '').trim();
     const publishedAt = (/<published>([^<]+)<\/published>/i.exec(block)?.[1] || '').trim();
 
     if (!videoId || !rawTitle) continue;
@@ -87,7 +110,7 @@ export function createClipsRoutes({ config, fetchImpl = fetch, cacheTtlMs = 30 *
         (ch.formats || []).some((fmt) => activeFormats.has(fmt)),
       );
 
-      const clips = [];
+      const rawClips = [];
       await Promise.all(
         selectedChannels.slice(0, 8).map(async (channel) => {
           try {
@@ -98,14 +121,33 @@ export function createClipsRoutes({ config, fetchImpl = fetch, cacheTtlMs = 30 *
             if (!resp.ok) return;
             const xml = await resp.text();
             const fmt = (channel.formats || []).find((f) => activeFormats.has(f)) || 'manga';
-            clips.push(...parseAtomEntries(xml, channel, fmt));
+            rawClips.push(...parseAtomEntries(xml, channel, fmt));
           } catch {
             // Skip individual channel failures gracefully.
           }
         }),
       );
 
-      clips.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+      const seenVideoIds = new Set();
+      const clips = [];
+      for (const clip of rawClips) {
+        if (seenVideoIds.has(clip.videoId)) continue;
+        seenVideoIds.add(clip.videoId);
+        clips.push(clip);
+      }
+
+      clips.sort((a, b) => {
+        const ta = Date.parse(a.publishedAt);
+        const tb = Date.parse(b.publishedAt);
+        return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+      });
+
+      if (cache.size >= 64) {
+        for (const [k, v] of cache) {
+          if (v.expiresAt <= now) cache.delete(k);
+        }
+        if (cache.size >= 64) cache.clear();
+      }
       cache.set(cacheKey, { clips, expiresAt: now + cacheTtlMs });
       return sendJson(res, 200, { cached: false, clips });
     },

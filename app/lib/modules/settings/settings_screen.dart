@@ -218,6 +218,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     nickname: appState.profile?.nickname ?? username,
                                   );
                                   password = created.accessPassword;
+                                  if (appState.profile != null) {
+                                    await ref.read(komicoManagerProvider.notifier).saveProfile(
+                                          appState.profile!.copyWith(
+                                            passkeyCredentialId: created.credentialId,
+                                          ),
+                                        );
+                                  }
                                 }
                                 if (!context.mounted) return;
                                 await showDialog<void>(
@@ -265,6 +272,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ],
                       ),
+                      if (appState.authProvider == AuthProviderType.google ||
+                          appState.authProvider == AuthProviderType.github) ...[
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final confirmed = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Sign Out?'),
+                                content: const Text(
+                                  'Your cloud vault remains safe in your account. You can sign back in anytime.',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.of(ctx).pop(false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: () => Navigator.of(ctx).pop(true),
+                                    child: const Text('Sign Out'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmed == true) {
+                              await ref.read(komicoManagerProvider.notifier).signOut();
+                            }
+                          },
+                          icon: const Icon(Icons.logout_rounded),
+                          label: const Text('Sign Out'),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -295,29 +334,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       const SizedBox(height: 8),
                       Text('Accent Color', style: Theme.of(context).textTheme.titleMedium),
                       const SizedBox(height: 10),
-                      Row(
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
                         children: _accentChoices.map((colorVal) {
                           final selected = prefs.accentColorValue == colorVal;
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 12),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(24),
-                              onTap: () => ref
-                                  .read(komicoManagerProvider.notifier)
-                                  .updatePreferences(prefs.copyWith(accentColorValue: colorVal)),
-                              child: Container(
-                                width: 48,
-                                height: 48,
-                                decoration: BoxDecoration(
-                                  color: Color(colorVal),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: selected ? Colors.white : Colors.transparent,
-                                    width: 3,
-                                  ),
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(24),
+                            onTap: () => ref
+                                .read(komicoManagerProvider.notifier)
+                                .updatePreferences(prefs.copyWith(accentColorValue: colorVal)),
+                            child: Container(
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: Color(colorVal),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: selected ? Colors.white : Colors.transparent,
+                                  width: 3,
                                 ),
-                                child: selected ? const Icon(Icons.check_rounded, size: 22) : null,
                               ),
+                              child: selected ? const Icon(Icons.check_rounded, size: 22) : null,
                             ),
                           );
                         }).toList(),
@@ -344,6 +382,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         onChanged: (v) => ref
                             .read(komicoManagerProvider.notifier)
                             .updatePreferences(prefs.copyWith(showContinueReading: v)),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Show Library on Home'),
+                        value: prefs.showLibraryOnHome,
+                        activeColor: accent,
+                        onChanged: (v) => ref
+                            .read(komicoManagerProvider.notifier)
+                            .updatePreferences(prefs.copyWith(showLibraryOnHome: v)),
                       ),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
@@ -476,9 +523,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         leading: const Icon(Icons.cookie_outlined),
                         title: const Text('Clear WebView & Cloudflare Cookies'),
                         onTap: () async {
-                          await CookieManager.instance().deleteAllCookies();
-                          await ref.read(mihonBridgeProvider).clearCookies();
-                          _showSnack('Cleared WebView and extension cookies.');
+                          try {
+                            await CookieManager.instance().deleteAllCookies();
+                            await ref.read(mihonBridgeProvider).clearCookies();
+                            _showSnack('Cleared WebView and extension cookies.');
+                          } catch (e) {
+                            _showSnack('Could not clear cookies: $e');
+                          }
                         },
                       ),
                     ],
@@ -511,13 +562,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             .read(komicoManagerProvider.notifier)
                             .updatePreferences(prefs.copyWith(autoDeleteReadChapters: v)),
                       ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Opt-In Crash Diagnostics'),
+                        subtitle: const Text('Send anonymous crash reports to help fix bugs'),
+                        value: prefs.crashDiagnosticsEnabled,
+                        activeColor: accent,
+                        onChanged: (v) => ref
+                            .read(komicoManagerProvider.notifier)
+                            .updatePreferences(prefs.copyWith(crashDiagnosticsEnabled: v)),
+                      ),
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.cleaning_services_rounded),
                         title: const Text('Clear Cached Pages'),
                         onTap: () async {
-                          final cleared = await ref.read(komicoManagerProvider.notifier).clearImageCache();
-                          _showSnack('Cleared ${(cleared / (1024 * 1024)).toStringAsFixed(1)} MB.');
+                          try {
+                            final cleared = await ref.read(komicoManagerProvider.notifier).clearImageCache();
+                            _showSnack('Cleared ${(cleared / (1024 * 1024)).toStringAsFixed(1)} MB.');
+                          } catch (e) {
+                            _showSnack('Failed to clear page cache: $e');
+                          }
                         },
                       ),
                       ListTile(
@@ -525,8 +590,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         leading: const Icon(Icons.upload_file_rounded),
                         title: const Text('Export .komico Local Backup'),
                         onTap: () async {
-                          final file = await ref.read(komicoManagerProvider.notifier).exportLocalBackup();
-                          _showSnack('Exported backup to ${file.path}');
+                          try {
+                            final file = await ref.read(komicoManagerProvider.notifier).exportLocalBackup();
+                            _showSnack('Exported backup to ${file.path}');
+                          } catch (e) {
+                            _showSnack('Backup export failed: $e');
+                          }
                         },
                       ),
                       ListTile(
@@ -534,11 +603,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         leading: const Icon(Icons.file_open_rounded),
                         title: const Text('Import .komico Local Backup'),
                         onTap: () async {
-                          final picked = await FilePicker.platform.pickFiles(type: FileType.any);
-                          final path = picked?.files.single.path;
-                          if (path == null) return;
-                          await ref.read(komicoManagerProvider.notifier).importLocalBackup(File(path));
-                          _showSnack('Backup restored successfully.');
+                          try {
+                            final picked = await FilePicker.platform.pickFiles(type: FileType.any);
+                            final path = picked?.files.single.path;
+                            if (path == null) return;
+                            await ref.read(komicoManagerProvider.notifier).importLocalBackup(File(path));
+                            _showSnack('Backup restored successfully.');
+                          } catch (e) {
+                            _showSnack('Backup import failed: $e');
+                          }
                         },
                       ),
                     ],

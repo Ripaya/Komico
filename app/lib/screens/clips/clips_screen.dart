@@ -20,51 +20,130 @@ class ClipsScreen extends ConsumerStatefulWidget {
   const ClipsScreen({
     super.key,
     required this.onReadNow,
+    this.isActive = true,
   });
 
   final ValueChanged<String> onReadNow;
+  final bool isActive;
 
   @override
   ConsumerState<ClipsScreen> createState() => _ClipsScreenState();
 }
 
-class _ClipsScreenState extends ConsumerState<ClipsScreen> {
+class _ClipsScreenState extends ConsumerState<ClipsScreen> with WidgetsBindingObserver {
   final PageController _pageController = PageController();
   List<ClipItem> _clips = const [];
-  bool _loading = true;
+  bool _loading = false;
+  bool _hasLoaded = false;
   bool _muted = false;
+  bool _userPaused = false;
   int _activeIndex = 0;
+  int _feedGeneration = 0;
 
   final Map<int, Player> _players = {};
   final Map<int, VideoController> _controllers = {};
+  final Set<int> _inFlightIndexes = <int>{};
 
   @override
   void initState() {
     super.initState();
-    Future.microtask(_loadFeed);
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.isActive) {
+      Future.microtask(_loadFeed);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ClipsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      if (!_hasLoaded && !_loading) {
+        _loadFeed();
+      } else if (_clips.isNotEmpty) {
+        _resumeActiveIfAllowed();
+      }
+    } else if (!widget.isActive && oldWidget.isActive) {
+      _pauseAllPlayers();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _pauseAllPlayers();
+    } else if (state == AppLifecycleState.resumed && widget.isActive) {
+      _resumeActiveIfAllowed();
+    }
+  }
+
+  Future<void> _pauseAllPlayers() async {
+    for (final player in _players.values) {
+      try {
+        await player.pause();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _resumeActiveIfAllowed() async {
+    if (!widget.isActive || _userPaused || _clips.isEmpty) return;
+    final player = _players[_activeIndex];
+    if (player != null) {
+      await player.setVolume(_muted ? 0 : 100);
+      await player.play();
+    } else {
+      await _prepareIndexAndPreload(_activeIndex);
+    }
+  }
+
+  Future<void> _disposeAllPlayers() async {
+    final existing = _players.values.toList();
+    _players.clear();
+    _controllers.clear();
+    _inFlightIndexes.clear();
+    for (final player in existing) {
+      try {
+        await player.dispose();
+      } catch (_) {}
+    }
   }
 
   Future<void> _loadFeed() async {
-    setState(() => _loading = true);
+    final generation = ++_feedGeneration;
+    await _disposeAllPlayers();
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _activeIndex = 0;
+      _userPaused = false;
+    });
     try {
       final prefs = ref.read(komicoManagerProvider).preferences.formats;
       final feed = await ref.read(clipsFetcherProvider).fetchClipsFeed(prefs);
-      if (!mounted) return;
+      if (!mounted || generation != _feedGeneration) return;
       setState(() {
         _clips = feed;
+        _hasLoaded = true;
         _loading = false;
       });
-      if (_clips.isNotEmpty) {
+      if (_clips.isNotEmpty && widget.isActive) {
         await _prepareIndexAndPreload(0);
       }
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && generation == _feedGeneration) {
+        setState(() {
+          _hasLoaded = true;
+          _loading = false;
+        });
+      }
     }
   }
 
   /// Prepares the active clip and preloads the next 2 videos smoothly (Section 7).
   Future<void> _prepareIndexAndPreload(int index) async {
     _activeIndex = index;
+    _userPaused = false;
 
     // Dispose players far from the active window to stay lean on memory.
     final staleKeys = _players.keys.where((k) => (k - index).abs() > 2).toList();
@@ -80,38 +159,65 @@ class _ClipsScreenState extends ConsumerState<ClipsScreen> {
       }
     }
 
+    if (!widget.isActive) return;
+
     // Load active + next 2 videos.
     for (var offset = 0; offset <= 2; offset++) {
       final target = index + offset;
       if (target >= _clips.length) break;
-      unawaited(_ensurePlayerForIndex(target, autoPlay: offset == 0));
+      unawaited(_ensurePlayerForIndex(target, autoPlay: offset == 0, generation: _feedGeneration));
     }
   }
 
-  Future<void> _ensurePlayerForIndex(int index, {required bool autoPlay}) async {
+  Future<void> _ensurePlayerForIndex(
+    int index, {
+    required bool autoPlay,
+    required int generation,
+  }) async {
     if (_players.containsKey(index)) {
       final p = _players[index]!;
       await p.setVolume(_muted ? 0 : 100);
-      if (autoPlay && _activeIndex == index) {
+      if (autoPlay && widget.isActive && !_userPaused && _activeIndex == index) {
         await p.play();
       }
       return;
     }
 
-    final clip = _clips[index];
-    final streamUrl = await ref.read(clipsFetcherProvider).resolvePlayableStreamUrl(clip.videoId);
-    if (streamUrl == null || !mounted) return;
+    if (_inFlightIndexes.contains(index) || index < 0 || index >= _clips.length) return;
+    _inFlightIndexes.add(index);
 
-    final player = Player();
-    final controller = VideoController(player);
-    _players[index] = player;
-    _controllers[index] = controller;
+    try {
+      final clip = _clips[index];
+      final streamUrl = await ref.read(clipsFetcherProvider).resolvePlayableStreamUrl(clip.videoId);
+      if (streamUrl == null || !mounted || generation != _feedGeneration) return;
+      if ((index - _activeIndex).abs() > 2 || _players.containsKey(index)) return;
 
-    await player.setPlaylistMode(PlaylistMode.single);
-    await player.setVolume(_muted ? 0 : 100);
-    await player.open(Media(streamUrl), play: autoPlay && _activeIndex == index);
+      final player = Player();
+      final controller = VideoController(player);
+      _players[index] = player;
+      _controllers[index] = controller;
 
-    if (mounted) setState(() {});
+      final shouldPlay = autoPlay && widget.isActive && !_userPaused && _activeIndex == index;
+      await player.setPlaylistMode(PlaylistMode.single);
+      await player.setVolume(_muted ? 0 : 100);
+      await player.open(Media(streamUrl), play: shouldPlay);
+
+      if (mounted && generation == _feedGeneration) setState(() {});
+    } finally {
+      _inFlightIndexes.remove(index);
+    }
+  }
+
+  Future<void> _togglePlayPause() async {
+    final player = _players[_activeIndex];
+    if (player == null) return;
+    if (_userPaused) {
+      setState(() => _userPaused = false);
+      await player.play();
+    } else {
+      setState(() => _userPaused = true);
+      await player.pause();
+    }
   }
 
   void _toggleMute() {
@@ -123,12 +229,15 @@ class _ClipsScreenState extends ConsumerState<ClipsScreen> {
 
   @override
   void dispose() {
+    _feedGeneration++;
+    WidgetsBinding.instance.removeObserver(this);
     _pageController.dispose();
     for (final player in _players.values) {
       player.dispose();
     }
     _players.clear();
     _controllers.clear();
+    _inFlightIndexes.clear();
     super.dispose();
   }
 
@@ -136,7 +245,7 @@ class _ClipsScreenState extends ConsumerState<ClipsScreen> {
   Widget build(BuildContext context) {
     final accent = Color(ref.watch(komicoManagerProvider.select((s) => s.preferences.accentColorValue)));
 
-    if (_loading) {
+    if (_loading || (!_hasLoaded && widget.isActive)) {
       return const Center(child: CircularProgressIndicator());
     }
 
@@ -180,21 +289,45 @@ class _ClipsScreenState extends ConsumerState<ClipsScreen> {
           itemBuilder: (context, index) {
             final clip = _clips[index];
             final videoController = _controllers[index];
+            final isPausedOverlay = index == _activeIndex && _userPaused;
 
             return Stack(
               fit: StackFit.expand,
               children: [
-                if (videoController != null)
-                  Video(
-                    controller: videoController,
-                    fit: BoxFit.cover,
-                    controls: NoVideoControls,
-                  )
-                else
-                  CachedNetworkImage(
-                    imageUrl: clip.thumbnailUrl,
-                    fit: BoxFit.cover,
-                    errorWidget: (_, __, ___) => Container(color: KomicoPalette.canvas),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _togglePlayPause,
+                  child: videoController != null
+                      ? Video(
+                          controller: videoController,
+                          fit: BoxFit.cover,
+                          controls: NoVideoControls,
+                        )
+                      : CachedNetworkImage(
+                          imageUrl: clip.thumbnailUrl,
+                          fit: BoxFit.cover,
+                          errorWidget: (_, __, ___) => Container(color: KomicoPalette.canvas),
+                        ),
+                ),
+
+                if (isPausedOverlay)
+                  const IgnorePointer(
+                    child: Center(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Color(0x88141414),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.all(18),
+                          child: Icon(
+                            Icons.play_arrow_rounded,
+                            size: 46,
+                            color: KomicoPalette.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
 
                 // Subtle bottom readability gradient
@@ -253,7 +386,10 @@ class _ClipsScreenState extends ConsumerState<ClipsScreen> {
                             const SizedBox(height: 14),
                             // Prominent royal blue (#3869F4) "Read Now" pill button
                             ElevatedButton.icon(
-                              onPressed: () => widget.onReadNow(clip.seriesTitle),
+                              onPressed: () {
+                                _pauseAllPlayers();
+                                widget.onReadNow(clip.seriesTitle);
+                              },
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: KomicoPalette.primaryAccent,
                                 foregroundColor: KomicoPalette.textPrimary,

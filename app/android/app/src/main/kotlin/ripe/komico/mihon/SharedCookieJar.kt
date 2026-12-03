@@ -67,12 +67,14 @@ class SharedCookieJar : CookieJar {
                     if (eqIdx <= 0) continue
                     val name = trimmed.substring(0, eqIdx).trim()
                     val value = trimmed.substring(eqIdx + 1).trim()
-                    val parsed = Cookie.Builder()
-                        .name(name)
-                        .value(value)
-                        .domain(url.host)
-                        .path("/")
-                        .build()
+                    val parsed = runCatching {
+                        Cookie.Builder()
+                            .name(name)
+                            .value(value)
+                            .domain(url.host)
+                            .path("/")
+                            .build()
+                    }.getOrNull() ?: continue
                     results["${parsed.name}@${parsed.domain}${parsed.path}"] = parsed
                 }
             }
@@ -100,17 +102,20 @@ class SharedCookieJar : CookieJar {
             val isHttpOnly = entry["isHttpOnly"] as? Boolean ?: false
             val expiresMs = (entry["expiresDate"] as? Number)?.toLong()
 
-            val builder = Cookie.Builder()
-                .name(name)
-                .value(value)
-                .domain(domainRaw)
-                .path(path)
-            if (isSecure) builder.secure()
-            if (isHttpOnly) builder.httpOnly()
-            if (expiresMs != null && expiresMs > 0L) {
-                builder.expiresAt(expiresMs)
-            }
-            parsedList.add(builder.build())
+            val parsed = runCatching {
+                val builder = Cookie.Builder()
+                    .name(name)
+                    .value(value)
+                    .domain(domainRaw)
+                    .path(path)
+                if (isSecure) builder.secure()
+                if (isHttpOnly) builder.httpOnly()
+                if (expiresMs != null && expiresMs > 0L) {
+                    builder.expiresAt(expiresMs)
+                }
+                builder.build()
+            }.getOrNull() ?: continue
+            parsedList.add(parsed)
         }
 
         saveFromResponse(httpUrl, parsedList)

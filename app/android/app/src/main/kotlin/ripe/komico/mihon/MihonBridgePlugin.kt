@@ -150,13 +150,21 @@ class MihonBridgePlugin(
             }
 
             "getBridgeDiagnostics" -> {
-                val diagnostics = mapOf(
-                    "channel" to CHANNEL_NAME,
-                    "loadedSources" to loader.getLoadedSourceCount(),
-                    "cookieEntries" to cookieJar.snapshotCount(),
-                    "installedExtensions" to loader.listInstalledExtensions().size,
-                )
-                result.success(MihonSerializer.toJson(diagnostics))
+                scope.launch {
+                    try {
+                        val diagnostics = withContext(Dispatchers.IO) {
+                            mapOf(
+                                "channel" to CHANNEL_NAME,
+                                "loadedSources" to loader.getLoadedSourceCount(),
+                                "cookieEntries" to cookieJar.snapshotCount(),
+                                "installedExtensions" to loader.listInstalledExtensions().size,
+                            )
+                        }
+                        result.success(MihonSerializer.toJson(diagnostics))
+                    } catch (e: Throwable) {
+                        result.error("DIAGNOSTICS_ERROR", e.message ?: "Failed to read diagnostics", null)
+                    }
+                }
             }
 
             else -> result.notImplemented()

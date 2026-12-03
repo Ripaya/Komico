@@ -25,6 +25,12 @@ class _KomicoShellState extends ConsumerState<KomicoShell> {
     if (prefillQuery != null && prefillQuery.trim().isNotEmpty) {
       ref.read(pendingGlobalSearchProvider.notifier).state = prefillQuery.trim();
     }
+    ref.read(browseSubTabProvider.notifier).state = 0;
+    setState(() => _tabIndex = 2);
+  }
+
+  void _openRepositoriesTab() {
+    ref.read(browseSubTabProvider.notifier).state = 2;
     setState(() => _tabIndex = 2);
   }
 
@@ -42,9 +48,12 @@ class _KomicoShellState extends ConsumerState<KomicoShell> {
           index: _tabIndex,
           children: [
             HomeScreen(onJumpToBrowseSearch: () => _jumpToBrowseSearch()),
-            ClipsScreen(onReadNow: (seriesTitle) => _jumpToBrowseSearch(seriesTitle)),
+            ClipsScreen(
+              isActive: _tabIndex == 1,
+              onReadNow: (seriesTitle) => _jumpToBrowseSearch(seriesTitle),
+            ),
             const BrowseScreen(),
-            SettingsScreen(onOpenRepositories: () => setState(() => _tabIndex = 2)),
+            SettingsScreen(onOpenRepositories: _openRepositoriesTab),
           ],
         ),
       ),

@@ -40,37 +40,57 @@ class _ShaderUpscaledPageImageState extends State<ShaderUpscaledPageImage> {
   ui.Image? _decodedImage;
   ui.FragmentProgram? _program;
   Rect? _cropRect;
+  int _loadGeneration = 0;
+
+  bool get _needsShader =>
+      widget.upscalerQuality != UpscalerQuality.off || widget.warmNightFilter > 0.01;
+
+  bool get _needsCustomDecode => _needsShader || widget.autoCropBorders;
 
   @override
   void initState() {
     super.initState();
-    _loadAssets();
+    if (_needsCustomDecode) {
+      _loadAssets();
+    }
   }
 
   @override
   void didUpdateWidget(covariant ShaderUpscaledPageImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.localFilePath != widget.localFilePath ||
-        oldWidget.autoCropBorders != widget.autoCropBorders) {
-      _loadAssets();
+    final pathChanged = oldWidget.localFilePath != widget.localFilePath;
+    final cropChanged = oldWidget.autoCropBorders != widget.autoCropBorders;
+    final becameCustom = _needsCustomDecode && _decodedImage == null;
+    if (pathChanged || cropChanged || becameCustom) {
+      if (_needsCustomDecode) {
+        _loadAssets();
+      } else {
+        _loadGeneration++;
+        _decodedImage?.dispose();
+        _decodedImage = null;
+        _cropRect = null;
+      }
     }
   }
 
   Future<void> _loadAssets() async {
-    final program = await ShaderUpscaledPageImage.loadProgram();
+    final generation = ++_loadGeneration;
+    final program = _needsShader ? await ShaderUpscaledPageImage.loadProgram() : _program;
     final file = File(widget.localFilePath);
     if (!await file.exists()) return;
 
+    ui.Codec? codec;
     try {
       final bytes = await file.readAsBytes();
-      final codec = await ui.instantiateImageCodec(bytes);
+      if (!mounted || generation != _loadGeneration) return;
+      codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
       final image = frame.image;
       Rect? crop;
       if (widget.autoCropBorders) {
         crop = await _detectBorderCropRect(image);
       }
-      if (!mounted) {
+      if (!mounted || generation != _loadGeneration) {
         image.dispose();
         return;
       }
@@ -82,6 +102,8 @@ class _ShaderUpscaledPageImageState extends State<ShaderUpscaledPageImage> {
       });
     } catch (_) {
       // Fallback to standard Image.file rendering if decode fails.
+    } finally {
+      codec?.dispose();
     }
   }
 
@@ -151,7 +173,7 @@ class _ShaderUpscaledPageImageState extends State<ShaderUpscaledPageImage> {
       }
 
       if (right - left < w * 0.6 || bottom - top < h * 0.6) return null;
-      return Rect.fromLTRB(left.toDouble(), top.toDouble(), right.toDouble(), bottom.toDouble());
+      return Rect.fromLTRB(left.toDouble(), top.toDouble(), (right + 1).toDouble(), (bottom + 1).toDouble());
     } catch (_) {
       return null;
     }
@@ -159,6 +181,7 @@ class _ShaderUpscaledPageImageState extends State<ShaderUpscaledPageImage> {
 
   @override
   void dispose() {
+    _loadGeneration++;
     _decodedImage?.dispose();
     super.dispose();
   }
@@ -167,11 +190,10 @@ class _ShaderUpscaledPageImageState extends State<ShaderUpscaledPageImage> {
   Widget build(BuildContext context) {
     final image = _decodedImage;
     final program = _program;
-    final useShader = image != null &&
-        program != null &&
-        (widget.upscalerQuality != UpscalerQuality.off || widget.warmNightFilter > 0.01);
+    final useShader = image != null && program != null && _needsShader;
+    final useCroppedCanvas = image != null && !useShader && widget.autoCropBorders && _cropRect != null;
 
-    if (!useShader) {
+    if (!useShader && !useCroppedCanvas) {
       return Image.file(
         File(widget.localFilePath),
         fit: widget.fit,
@@ -184,15 +206,20 @@ class _ShaderUpscaledPageImageState extends State<ShaderUpscaledPageImage> {
         Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble());
     final aspectRatio = srcRect.width / srcRect.height;
 
-    return AspectRatio(
-      aspectRatio: aspectRatio,
-      child: CustomPaint(
-        painter: _FragmentUpscalePainter(
-          image: image,
-          program: program,
-          strength: widget.upscalerQuality.shaderStrength,
-          warmth: widget.warmNightFilter,
-          srcRect: srcRect,
+    // RepaintBoundary isolates FlutterFragCoord().xy origin to (0, 0) per page inside ListView.
+    return RepaintBoundary(
+      child: AspectRatio(
+        aspectRatio: aspectRatio,
+        child: CustomPaint(
+          painter: useShader
+              ? _FragmentUpscalePainter(
+                  image: image,
+                  program: program,
+                  strength: widget.upscalerQuality.shaderStrength,
+                  warmth: widget.warmNightFilter,
+                  srcRect: srcRect,
+                )
+              : _CroppedImagePainter(image: image, srcRect: srcRect),
         ),
       ),
     );
@@ -216,11 +243,22 @@ class _FragmentUpscalePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final imgW = image.width.toDouble().clamp(1.0, double.infinity);
+    final imgH = image.height.toDouble().clamp(1.0, double.infinity);
+    final normLeft = (srcRect.left / imgW).clamp(0.0, 1.0);
+    final normTop = (srcRect.top / imgH).clamp(0.0, 1.0);
+    final normWidth = (srcRect.width / imgW).clamp(0.001, 1.0 - normLeft);
+    final normHeight = (srcRect.height / imgH).clamp(0.001, 1.0 - normTop);
+
     final shader = program.fragmentShader()
       ..setFloat(0, size.width)
       ..setFloat(1, size.height)
       ..setFloat(2, strength)
       ..setFloat(3, warmth)
+      ..setFloat(4, normLeft)
+      ..setFloat(5, normTop)
+      ..setFloat(6, normWidth)
+      ..setFloat(7, normHeight)
       ..setImageSampler(0, image);
 
     canvas.save();
@@ -235,4 +273,28 @@ class _FragmentUpscalePainter extends CustomPainter {
       oldDelegate.strength != strength ||
       oldDelegate.warmth != warmth ||
       oldDelegate.srcRect != srcRect;
+}
+
+class _CroppedImagePainter extends CustomPainter {
+  const _CroppedImagePainter({
+    required this.image,
+    required this.srcRect,
+  });
+
+  final ui.Image image;
+  final Rect srcRect;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawImageRect(
+      image,
+      srcRect,
+      Offset.zero & size,
+      Paint()..filterQuality = FilterQuality.high,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _CroppedImagePainter oldDelegate) =>
+      oldDelegate.image != image || oldDelegate.srcRect != srcRect;
 }

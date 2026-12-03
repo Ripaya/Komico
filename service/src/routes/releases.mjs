@@ -26,6 +26,20 @@ export function compareVersions(aRaw, bRaw) {
   return 0;
 }
 
+export function computeMonotonicVersionCode(versionRaw, channel = 'stable') {
+  const parsed = parseSemver(versionRaw);
+  if (!parsed) return null;
+  const clampedPatch = Math.min(99, parsed.patch);
+  const base = parsed.major * 10_000_000 + parsed.minor * 100_000 + clampedPatch * 1_000;
+  if (channel === 'stable') return base + 999;
+  if (channel === 'beta') {
+    const n = Math.max(1, Math.min(498, parsed.prereleaseNum || 1));
+    return base + 500 + n;
+  }
+  const n = Math.max(1, Math.min(499, parsed.prereleaseNum || 1));
+  return base + n;
+}
+
 /**
  * Channel-aware Release & Version Update Checker (`/api/v1/releases/check`).
  * Integrates with Komico's Alpha / Beta / Stable GitHub Releases pipeline.
@@ -48,19 +62,24 @@ export function createReleaseRoutes({ config, fetchImpl = fetch, cacheTtlMs = 5 
         );
         if (resp.ok) {
           const releases = await resp.json();
-          const matched = releases.find((r) => {
-            const tag = (r.tag_name || '').toLowerCase();
-            if (channel === 'alpha') return tag === 'alpha' || tag.includes('alpha');
-            if (channel === 'beta') return tag.includes('beta');
-            return !r.prerelease && !tag.includes('alpha') && !tag.includes('beta');
-          });
+          const matched = Array.isArray(releases)
+            ? releases.find((r) => {
+                if (!r || r.draft) return false;
+                const tag = (r.tag_name || '').toLowerCase();
+                if (channel === 'alpha') return tag === 'alpha' || tag.includes('alpha');
+                if (channel === 'beta') return tag.includes('beta');
+                return !r.prerelease && !tag.includes('alpha') && !tag.includes('beta');
+              })
+            : null;
           if (matched) {
             const apkAsset = (matched.assets || []).find((a) =>
               String(a.name || '').toLowerCase().endsWith('.apk'),
             );
+            const resolvedVersion = String(matched.tag_name || latest.version).replace(/^v/i, '');
+            const computedCode = computeMonotonicVersionCode(resolvedVersion, channel);
             latest = {
-              version: String(matched.tag_name || latest.version).replace(/^v/, ''),
-              versionCode: latest.versionCode,
+              version: resolvedVersion,
+              versionCode: computedCode ?? latest.versionCode,
               downloadUrl: apkAsset?.browser_download_url || matched.html_url || latest.downloadUrl,
               releaseNotes: matched.body || latest.releaseNotes,
             };
@@ -83,7 +102,8 @@ export function createReleaseRoutes({ config, fetchImpl = fetch, cacheTtlMs = 5 
       }
 
       const currentVersion = (url.searchParams.get('currentVersion') || '0.0.0').trim();
-      const currentVersionCode = Number.parseInt(url.searchParams.get('currentVersionCode') || '0', 10) || 0;
+      const parsedCode = Number.parseInt(url.searchParams.get('currentVersionCode') || '0', 10);
+      const currentVersionCode = Number.isFinite(parsedCode) && parsedCode >= 0 ? parsedCode : 0;
 
       const latest = await resolveLatestForChannel(channel);
       const updateAvailable =

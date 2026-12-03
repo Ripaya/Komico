@@ -31,10 +31,12 @@ class _OnboardingFlowScreenState extends ConsumerState<OnboardingFlowScreen> {
   final TextEditingController _usernameController = TextEditingController();
 
   int _step = 0;
+  int _usernameCheckSeq = 0;
   String? _avatarBase64;
   UsernameCheckResult? _usernameCheck;
   Timer? _checkDebounce;
   bool _isCreatingPasskey = false;
+  bool _isFinishing = false;
   String? _stepError;
 
   late Map<ContentFormat, FormatPreference> _formats;
@@ -66,36 +68,45 @@ class _OnboardingFlowScreenState extends ConsumerState<OnboardingFlowScreen> {
 
   void _onUsernameChanged(String value) {
     _checkDebounce?.cancel();
+    final seq = ++_usernameCheckSeq;
+    setState(() {
+      _usernameCheck = null;
+      _stepError = null;
+    });
+    if (value.trim().isEmpty) return;
     _checkDebounce = Timer(const Duration(milliseconds: 350), () async {
-      final result = await ref.read(passkeyRegistryProvider).checkUsernameAvailability(value);
-      if (mounted) {
-        setState(() => _usernameCheck = result);
+      try {
+        final result = await ref.read(passkeyRegistryProvider).checkUsernameAvailability(value);
+        if (mounted && seq == _usernameCheckSeq) {
+          setState(() => _usernameCheck = result);
+        }
+      } catch (_) {
+        // Ignore transient network errors while typing; validated again on submit.
       }
     });
   }
 
   Future<void> _pickAvatar() async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.gallery, maxWidth: 256, imageQuality: 78);
-    if (picked == null) return;
-    final bytes = await picked.readAsBytes();
-    setState(() => _avatarBase64 = base64Encode(bytes));
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(source: ImageSource.gallery, maxWidth: 256, imageQuality: 78);
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      setState(() => _avatarBase64 = base64Encode(bytes));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _stepError = 'Could not pick avatar image: $e');
+    }
   }
 
   Future<void> _completeStep1() async {
+    if (_isCreatingPasskey) return;
     final nickname = _nicknameController.text.trim();
     final username = _usernameController.text.trim().toLowerCase();
 
     if (nickname.isEmpty) {
       setState(() => _stepError = 'Please enter a nickname.');
-      return;
-    }
-    final check = await ref.read(passkeyRegistryProvider).checkUsernameAvailability(username);
-    if (!check.valid || !check.available) {
-      setState(() {
-        _usernameCheck = check;
-        _stepError = check.reason ?? 'That username is already taken.';
-      });
       return;
     }
 
@@ -105,6 +116,16 @@ class _OnboardingFlowScreenState extends ConsumerState<OnboardingFlowScreen> {
     });
 
     try {
+      final check = await ref.read(passkeyRegistryProvider).checkUsernameAvailability(username);
+      if (!mounted) return;
+      if (!check.valid || !check.available) {
+        setState(() {
+          _usernameCheck = check;
+          _stepError = check.reason ?? 'That username is already taken.';
+        });
+        return;
+      }
+
       final passkey = await ref.read(passkeyRegistryProvider).createAndRegisterPasskey(
             username: username,
             nickname: nickname,
@@ -167,30 +188,106 @@ class _OnboardingFlowScreenState extends ConsumerState<OnboardingFlowScreen> {
   }
 
   Future<void> _completeStep2() async {
-    final current = ref.read(komicoManagerProvider).preferences;
-    await ref.read(komicoManagerProvider.notifier).updatePreferences(
-          current.copyWith(formats: _formats),
-        );
-    _goToStep(2);
+    try {
+      final current = ref.read(komicoManagerProvider).preferences;
+      await ref.read(komicoManagerProvider.notifier).updatePreferences(
+            current.copyWith(formats: _formats),
+          );
+      if (mounted) _goToStep(2);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save preferences: $e')),
+      );
+    }
   }
 
   Future<void> _requestStoragePermission() async {
-    final status = await Permission.storage.request();
-    setState(() => _storageGranted = status.isGranted || status.isLimited);
+    try {
+      var status = await Permission.storage.request();
+      if (!status.isGranted && !status.isLimited) {
+        // Android 13+ deprecates READ_EXTERNAL_STORAGE; request media/photos permission as fallback.
+        final photosStatus = await Permission.photos.request();
+        if (photosStatus.isGranted || photosStatus.isLimited) {
+          status = photosStatus;
+        }
+      }
+      if (!mounted) return;
+      setState(() => _storageGranted = status.isGranted || status.isLimited);
+      if (status.isPermanentlyDenied) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Storage permission is permanently denied. Enable it in system settings.'),
+            action: SnackBarAction(
+              label: 'Settings',
+              onPressed: () => openAppSettings(),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not request storage permission: $e')),
+      );
+    }
   }
 
   Future<void> _requestNotificationsPermission() async {
-    final status = await Permission.notification.request();
-    setState(() => _notificationsGranted = status.isGranted);
+    try {
+      final status = await Permission.notification.request();
+      if (!mounted) return;
+      setState(() => _notificationsGranted = status.isGranted);
+      if (status.isPermanentlyDenied) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Notification permission is permanently denied. Enable it in system settings.'),
+            action: SnackBarAction(
+              label: 'Settings',
+              onPressed: () => openAppSettings(),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not request notification permission: $e')),
+      );
+    }
   }
 
   Future<void> _toggleDiagnosticsPermission() async {
     final next = !_diagnosticsGranted;
     setState(() => _diagnosticsGranted = next);
-    final current = ref.read(komicoManagerProvider).preferences;
-    await ref.read(komicoManagerProvider.notifier).updatePreferences(
-          current.copyWith(crashDiagnosticsEnabled: next),
+    try {
+      final current = ref.read(komicoManagerProvider).preferences;
+      await ref.read(komicoManagerProvider.notifier).updatePreferences(
+            current.copyWith(crashDiagnosticsEnabled: next),
+          );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _diagnosticsGranted = !next);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not update diagnostics setting: $e')),
+      );
+    }
+  }
+
+  Future<void> _finishOnboarding() async {
+    if (_isFinishing) return;
+    setState(() => _isFinishing = true);
+    try {
+      await ref.read(komicoManagerProvider.notifier).markOnboardingCompleted();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not complete setup: $e')),
         );
+      }
+    } finally {
+      if (mounted) setState(() => _isFinishing = false);
+    }
   }
 
   void _goToStep(int next) {
@@ -266,6 +363,16 @@ class _OnboardingFlowScreenState extends ConsumerState<OnboardingFlowScreen> {
                 padding: EdgeInsets.fromLTRB(spacing.horizontalPadding, 12, spacing.horizontalPadding, 8),
                 child: Row(
                   children: [
+                    if (_step > 0) ...[
+                      IconButton(
+                        onPressed: () => _goToStep(_step - 1),
+                        icon: const Icon(Icons.arrow_back_rounded),
+                        tooltip: 'Back',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
                     Row(
                       children: List.generate(4, (i) {
                         final active = i <= _step;
@@ -565,8 +672,8 @@ class _OnboardingFlowScreenState extends ConsumerState<OnboardingFlowScreen> {
           ),
           SizedBox(height: spacing.sectionGap * 1.4),
           ElevatedButton(
-            onPressed: () => ref.read(komicoManagerProvider.notifier).markOnboardingCompleted(),
-            child: const Text('Start Journey'),
+            onPressed: _isFinishing ? null : _finishOnboarding,
+            child: Text(_isFinishing ? 'Starting…' : 'Start Journey'),
           ),
         ],
       ),

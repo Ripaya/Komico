@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -13,6 +15,22 @@ import 'deduplicator.dart';
 import 'komico_db.dart';
 import 'models.dart';
 import 'passkey_service.dart';
+
+/// Shared live opt-in flag read by Sentry's `beforeSend` hook in `main.dart`.
+class KomicoTelemetryGate {
+  KomicoTelemetryGate._();
+  static bool enabled = false;
+}
+
+class _PendingDownloadJob {
+  const _PendingDownloadJob({
+    required this.task,
+    required this.resolveImageUrls,
+  });
+
+  final DownloadTask task;
+  final Future<List<String>> Function() resolveImageUrls;
+}
 
 /// Core immutable application state managed solely by the hidden Manager module.
 class KomicoAppState {
@@ -143,7 +161,9 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
   final KomicoBuildConfig _buildConfig;
 
   Timer? _syncDebounce;
-  bool _downloadWorkerActive = false;
+  final Queue<_PendingDownloadJob> _downloadQueue = Queue<_PendingDownloadJob>();
+  final Set<String> _queuedOrActiveDownloadIds = <String>{};
+  int _activeDownloads = 0;
 
   static const _kvProfile = 'profile_json';
   static const _kvPreferences = 'preferences_json';
@@ -172,6 +192,9 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
       final repos = await _db.getRepositories();
       final scripts = await _db.getInstalledScripts();
 
+      KomicoTelemetryGate.enabled = preferences.crashDiagnosticsEnabled;
+      if (!mounted) return;
+
       state = state.copyWith(
         initialized: true,
         onboardingCompleted: onboardingRaw == 'true',
@@ -193,7 +216,9 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
       }
     } catch (e, st) {
       await captureError(e, st, context: 'manager.initialize');
-      state = state.copyWith(initialized: true);
+      if (mounted) {
+        state = state.copyWith(initialized: true);
+      }
     }
   }
 
@@ -245,8 +270,11 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
       await _db.setKv(_kvOnboardingDone, 'true');
     }
 
+    KomicoTelemetryGate.enabled = preferences.crashDiagnosticsEnabled;
+
     final library = await _db.getLibraryEntries();
     final history = await _db.getHistory();
+    if (!mounted) return;
 
     state = state.copyWith(
       authProvider: provider,
@@ -257,35 +285,45 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
       history: history,
       onboardingCompleted: onboardingAlreadyDone,
       lastSyncedAt: DateTime.now().toUtc(),
+      clearSyncError: true,
     );
   }
 
   Future<void> saveProfile(UserProfile profile) async {
     await _db.setKv(_kvProfile, jsonEncode(profile.toJson()));
+    if (!mounted) return;
     state = state.copyWith(profile: profile);
     _scheduleSync();
   }
 
   Future<void> updatePreferences(UserPreferences preferences) async {
+    KomicoTelemetryGate.enabled = preferences.crashDiagnosticsEnabled;
     await _db.setKv(_kvPreferences, jsonEncode(preferences.toJson()));
+    if (!mounted) return;
     state = state.copyWith(preferences: preferences);
     _scheduleSync();
   }
 
   Future<void> markOnboardingCompleted() async {
     await _db.setKv(_kvOnboardingDone, 'true');
+    if (!mounted) return;
     state = state.copyWith(onboardingCompleted: true);
     await syncNow();
   }
 
   Future<void> signOut() async {
+    _syncDebounce?.cancel();
+    KomicoTelemetryGate.enabled = false;
     await _authSync.signOut();
     await _db.deleteKv(_kvOnboardingDone);
     await _db.deleteKv(_kvProfile);
+    if (!mounted) return;
     state = state.copyWith(
       authProvider: AuthProviderType.none,
       onboardingCompleted: false,
       clearProfile: true,
+      clearSyncError: true,
+      isSyncing: false,
     );
   }
 
@@ -395,8 +433,13 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
               remote.preferences!.updatedAt.isAfter(state.preferences.updatedAt))
           ? remote.preferences!
           : state.preferences;
+      final mergedProfile = state.profile ?? remote.profile;
 
       // Persist merged results locally.
+      KomicoTelemetryGate.enabled = mergedPrefs.crashDiagnosticsEnabled;
+      if (mergedProfile != null) {
+        await _db.setKv(_kvProfile, jsonEncode(mergedProfile.toJson()));
+      }
       await _db.setKv(_kvPreferences, jsonEncode(mergedPrefs.toJson()));
       await _db.setKv(_kvShelves, jsonEncode(mergedLibrary.shelves));
       for (final entry in mergedLibrary.entries) {
@@ -407,31 +450,43 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
       }
 
       final filesToPush = <String, Map<String, dynamic>>{
-        if (state.profile != null) 'profile.json': state.profile!.toJson(),
+        if (mergedProfile != null) 'profile.json': mergedProfile.toJson(),
         'preferences.json': mergedPrefs.toJson(),
         'library.json': mergedLibrary.toJson(),
         'history.json': mergedHistory.toJson(),
       };
       await adapter.pushFiles(filesToPush);
 
+      final refreshedLibrary = await _db.getLibraryEntries();
+      final refreshedHistory = await _db.getHistory();
+      if (!mounted) return;
+
       state = state.copyWith(
+        profile: mergedProfile,
         preferences: mergedPrefs,
         shelves: mergedLibrary.shelves,
-        library: await _db.getLibraryEntries(),
-        history: await _db.getHistory(),
+        library: refreshedLibrary,
+        history: refreshedHistory,
         isSyncing: false,
         lastSyncedAt: DateTime.now().toUtc(),
       );
       logDiagnostic('Cloud sync completed via ${adapter.providerType.name}');
     } catch (e, st) {
       await captureError(e, st, context: 'manager.syncNow');
-      state = state.copyWith(isSyncing: false, syncError: e.toString());
+      if (mounted) {
+        state = state.copyWith(isSyncing: false, syncError: e.toString());
+      }
     }
   }
 
   // ---------------------------------------------------------------------------
   // Persistent Offline Download Queue
   // ---------------------------------------------------------------------------
+
+  static String deterministicDownloadId(String canonicalId, String chapterUrl) {
+    final hash = sha1.convert(utf8.encode(chapterUrl)).toString().substring(0, 16);
+    return '${canonicalId}_$hash';
+  }
 
   Future<void> enqueueChapterDownload({
     required String canonicalId,
@@ -442,7 +497,9 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
     required double chapterNumber,
     required Future<List<String>> Function() resolveImageUrls,
   }) async {
-    final taskId = '${canonicalId}_${chapterUrl.hashCode.abs()}';
+    final taskId = deterministicDownloadId(canonicalId, chapterUrl);
+    if (_queuedOrActiveDownloadIds.contains(taskId)) return;
+
     final task = DownloadTask(
       id: taskId,
       canonicalId: canonicalId,
@@ -455,16 +512,26 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
       updatedAt: DateTime.now().toUtc(),
     );
     await _db.upsertDownloadTask(task);
+    if (!mounted) return;
     state = state.copyWith(downloads: await _db.getDownloadTasks());
-    unawaited(_processDownload(task, resolveImageUrls));
+
+    _queuedOrActiveDownloadIds.add(taskId);
+    _downloadQueue.add(_PendingDownloadJob(task: task, resolveImageUrls: resolveImageUrls));
+    _drainDownloadQueue();
   }
 
-  Future<void> _processDownload(
-    DownloadTask task,
-    Future<List<String>> Function() resolveImageUrls,
-  ) async {
-    if (_downloadWorkerActive) return;
-    _downloadWorkerActive = true;
+  void _drainDownloadQueue() {
+    if (!mounted) return;
+    final concurrency = state.preferences.downloadConcurrency.clamp(1, 5);
+    while (_activeDownloads < concurrency && _downloadQueue.isNotEmpty) {
+      final job = _downloadQueue.removeFirst();
+      _activeDownloads++;
+      unawaited(_runDownloadJob(job));
+    }
+  }
+
+  Future<void> _runDownloadJob(_PendingDownloadJob job) async {
+    final task = job.task;
     final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 20)));
 
     try {
@@ -472,7 +539,10 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
       final chapterDir = Directory(p.join(baseDir.path, 'komico_downloads', task.id));
       await chapterDir.create(recursive: true);
 
-      final urls = await resolveImageUrls();
+      final urls = await job.resolveImageUrls();
+      if (urls.isEmpty) {
+        throw StateError('No downloadable page URLs resolved for ${task.chapterTitle}.');
+      }
       var completed = 0;
 
       for (var i = 0; i < urls.length; i++) {
@@ -505,7 +575,9 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
             updatedAt: DateTime.now().toUtc(),
           ),
         );
-        state = state.copyWith(downloads: await _db.getDownloadTasks());
+        if (mounted) {
+          state = state.copyWith(downloads: await _db.getDownloadTasks());
+        }
       }
 
       await _db.upsertDownloadTask(
@@ -524,9 +596,15 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
           updatedAt: DateTime.now().toUtc(),
         ),
       );
+      await _db.setLibraryDownloaded(task.canonicalId, task.sourceId, true);
       await _enforceStorageLimit();
-      state = state.copyWith(downloads: await _db.getDownloadTasks());
-      logDiagnostic('Downloaded ${task.seriesTitle} — ${task.chapterTitle}');
+      if (mounted) {
+        state = state.copyWith(
+          downloads: await _db.getDownloadTasks(),
+          library: await _db.getLibraryEntries(),
+        );
+        logDiagnostic('Downloaded ${task.seriesTitle} — ${task.chapterTitle}');
+      }
     } catch (e, st) {
       await captureError(e, st, context: 'manager.download');
       await _db.upsertDownloadTask(
@@ -544,24 +622,46 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
           updatedAt: DateTime.now().toUtc(),
         ),
       );
-      state = state.copyWith(downloads: await _db.getDownloadTasks());
+      if (mounted) {
+        state = state.copyWith(downloads: await _db.getDownloadTasks());
+      }
     } finally {
-      _downloadWorkerActive = false;
+      dio.close();
+      _queuedOrActiveDownloadIds.remove(task.id);
+      _activeDownloads = (_activeDownloads - 1).clamp(0, 100);
+      _drainDownloadQueue();
     }
   }
 
-  Future<void> _cleanupDownloadedChapter(String canonicalId, String chapterUrl) async {
-    final matching = state.downloads.where(
-      (t) => t.canonicalId == canonicalId && t.chapterUrl == chapterUrl,
+  Future<void> _refreshLibraryDownloadedFlag(String canonicalId, String sourceId) async {
+    final remaining = await _db.getDownloadTasks();
+    final hasCompleted = remaining.any(
+      (t) =>
+          t.canonicalId == canonicalId &&
+          t.sourceId == sourceId &&
+          t.status == DownloadStatus.completed,
     );
+    await _db.setLibraryDownloaded(canonicalId, sourceId, hasCompleted);
+  }
+
+  Future<void> _cleanupDownloadedChapter(String canonicalId, String chapterUrl) async {
+    final matching = state.downloads
+        .where((t) => t.canonicalId == canonicalId && t.chapterUrl == chapterUrl)
+        .toList();
     for (final task in matching) {
       if (task.localDir != null) {
         final dir = Directory(task.localDir!);
         if (await dir.exists()) await dir.delete(recursive: true);
       }
       await _db.deleteDownloadTask(task.id);
+      await _refreshLibraryDownloadedFlag(task.canonicalId, task.sourceId);
     }
-    state = state.copyWith(downloads: await _db.getDownloadTasks());
+    if (mounted) {
+      state = state.copyWith(
+        downloads: await _db.getDownloadTasks(),
+        library: await _db.getLibraryEntries(),
+      );
+    }
   }
 
   Future<void> _enforceStorageLimit() async {
@@ -576,7 +676,8 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
     }
     if (totalBytes <= maxBytes) return;
 
-    final completed = state.downloads.where((t) => t.status == DownloadStatus.completed).toList()
+    final allTasks = await _db.getDownloadTasks();
+    final completed = allTasks.where((t) => t.status == DownloadStatus.completed).toList()
       ..sort((a, b) => a.updatedAt.compareTo(b.updatedAt));
     for (final oldest in completed) {
       if (totalBytes <= maxBytes) break;
@@ -590,6 +691,7 @@ class KomicoManagerNotifier extends StateNotifier<KomicoAppState> {
         }
       }
       await _db.deleteDownloadTask(oldest.id);
+      await _refreshLibraryDownloadedFlag(oldest.canonicalId, oldest.sourceId);
     }
   }
 

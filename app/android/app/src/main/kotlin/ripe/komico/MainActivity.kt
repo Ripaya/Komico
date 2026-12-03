@@ -52,13 +52,21 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(true)
                 }
                 "openUrl" -> {
-                    val url = call.argument<String>("url")
-                    if (url.isNullOrBlank()) {
-                        result.error("INVALID_URL", "url is required", null)
+                    val url = call.argument<String>("url")?.trim()
+                    val parsed = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    val scheme = parsed?.scheme?.lowercase()
+                    if (url.isNullOrBlank() || parsed == null || (scheme != "http" && scheme != "https")) {
+                        result.error("INVALID_URL", "A valid http/https url is required", null)
                     } else {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                        startActivity(intent)
-                        result.success(true)
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Throwable) {
+                            result.error("OPEN_URL_ERROR", e.message ?: "No application available to open URL", null)
+                        }
                     }
                 }
                 else -> result.notImplemented()
