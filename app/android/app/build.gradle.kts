@@ -193,7 +193,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jsoup:jsoup:1.18.3")
     implementation("io.reactivex:rxjava:1.3.8")
-    implementation("com.google.code.gson:gson:2.11.0")
+    implementation("com.google.code.gson:gson:2.15.0")
 
     // Android Credential Manager for Passkeys
     implementation("androidx.credentials:credentials:1.3.0")
