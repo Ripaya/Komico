@@ -191,7 +191,7 @@ dependencies {
     // Kotlin Coroutines + OkHttp3 + Jsoup + RxJava1 for Mihon Extension Bridge
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.jsoup:jsoup:1.18.3")
+    implementation("org.jsoup:jsoup:1.24.1")
     implementation("io.reactivex:rxjava:1.3.8")
     implementation("com.google.code.gson:gson:2.11.0")
 
