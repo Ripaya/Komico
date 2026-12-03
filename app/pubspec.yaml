@@ -34,7 +34,7 @@ dependencies:
   flutter_inappwebview: ^6.1.5
 
   # Video (Clips [Alpha])
-  youtube_explode_dart: ^2.3.10
+  youtube_explode_dart: ^3.1.0
   media_kit: ^1.1.11
   media_kit_video: ^1.2.5
   media_kit_libs_video: ^1.0.5
